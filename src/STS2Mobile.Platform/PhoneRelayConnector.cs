@@ -1,26 +1,34 @@
 using System.Collections.Generic;
-using System.Reflection;
 using STS2Mobile.ModApi;
 
 namespace STS2Mobile.Platform;
 
 public sealed class PhoneRelayConnector : IRelayTransport
 {
+    private static IReadOnlySet<string> _approvedHosts = new HashSet<string>();
     private readonly RelayNetworkPolicy _policy;
     private PhoneRelayConnector(RelayNetworkPolicy policy) => _policy = policy;
 
-    public static void Register(string inputsDirectory) =>
-        Register(inputsDirectory, BuiltInMods.All.Select(mod => Assembly.Load(new AssemblyName(mod.Id))), RelayPermissions.Device);
+    /// <summary>A relay host the player approved for a mod of this start.</summary>
+    public static bool IsApprovedHost(string host) => _approvedHosts.Contains(host);
 
-    internal static void Register(string inputsDirectory, IEnumerable<Assembly> mods, IRelayPermissions permissions)
+    /// <summary>Gives each mod whose code runs in this start the relay the player approved for it. Call it once the imported mods are published.</summary>
+    public static void Register(string inputsDirectory) => Register(inputsDirectory, RelayPermissions.Device);
+
+    internal static void Register(string inputsDirectory, IRelayPermissions permissions)
     {
-        var approved = new Dictionary<Assembly, IRelayTransport>();
-        foreach (var assembly in mods)
+        var approved = new Dictionary<string, IRelayTransport>(StringComparer.Ordinal);
+        var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in BuiltInMods.CodeModIds)
         {
-            if (assembly.GetName().Name is { } id && RelaySettings.ApprovedHost(inputsDirectory, id, permissions) is { } host)
-                approved.Add(assembly, new PhoneRelayConnector(new RelayNetworkPolicy(host)));
+            if (RelaySettings.ApprovedHost(inputsDirectory, id, permissions) is { } host)
+            {
+                approved.Add(id, new PhoneRelayConnector(new RelayNetworkPolicy(host)));
+                hosts.Add(host);
+            }
         }
-        Multiplayer.ResolveRelay = assembly => approved.TryGetValue(assembly, out var relay) ? relay : null;
+        _approvedHosts = hosts;
+        Multiplayer.ResolveRelay = assembly => BuiltInMods.CodeModOf(assembly) is { } id && approved.TryGetValue(id, out var relay) ? relay : null;
     }
 
     public IRelaySocket Open(string region, IRelayListener listener) =>

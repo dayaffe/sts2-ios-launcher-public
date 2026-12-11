@@ -16,7 +16,6 @@ The app is built either by each person on their own Mac or by this repository's 
 
 In the main pack (`FullGame.pck`), the launcher's typefaces, each under the SIL Open Font License 1.1, with its license text beside it in the pack and in `src/STS2Mobile.FullGame/fonts/` (tracked, from Google Fonts' repository):
 
-- Grenze (The Grenze Project Authors, Omnibus-Type).
 - Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono (their Project Authors, for the Braille Institute of America).
 
 In `Frameworks/STS2Mobile.FullGame.framework` (the .NET code, the Mono runtime and the texture encoder):
@@ -32,6 +31,8 @@ In `Frameworks/STS2Mobile.FullGame.framework` (the .NET code, the Mono runtime a
 - System.IO.Hashing 10.0.1 (NuGet, SteamKit2 dependency): MIT, with its own `THIRD-PARTY-NOTICES.TXT`.
 - QRCoder 1.6.0 (NuGet): MIT.
 - Mono.Cecil 0.11.6 (NuGet, includes `Mono.Cecil.Rocks`): MIT (Jb Evain). The app uses it on the phone to verify and patch the game's assembly.
+- Harmony 2.4.2 (NuGet `Lib.Harmony`, `0Harmony.dll`): MIT (Andreas Pardeike). The shipped copy is edited before the build by `tools/HarmonyEdit` (`scripts/stage-harmony.sh`), which checks the package's file against the hash pinned in `tools/dependencies.json`. The package's license text is `.tools/nuget/packages/lib.harmony/2.4.2/LICENSE`.
+  - Merged inside `0Harmony.dll` by its authors: MonoMod (MonoMod.Core, MonoMod.Utils and MonoMod.Backports; MIT, 0x0ade and nike4613), Mono.Cecil (MIT, Jb Evain) and Iced (MIT, 0xd4d). The package does not include their license texts.
   - Notices for the NuGet packages: each package's `.nuspec` license field, under `analysis/full-game-mono/packages/<id>/<version>/` (a copy of `.tools/nuget/packages`).
 - astc-encoder (Apache License 2.0, Arm Limited) and bcdec (MIT, or public domain under the Unlicense, as its header says): the texture encoder, built from the pinned sources.
   - Notices: `vendor/texture-encoder/sources/astc-encoder-<commit>/LICENSE.txt`, and the end of `vendor/texture-encoder/sources/bcdec/bcdec.h`.
@@ -52,4 +53,15 @@ In `Frameworks/libspine_godot.ios.template_release.framework`:
 
 - Spine runtime for Godot (spine-godot 4.2, built for Godot 4.5.1): the Spine Runtimes License from Esoteric Software. The archive does not include the license text; `vendor/spine/4.2-godot4.5.1/manifest.json` records its address.
 
-Preparation metadata embedded in STS2Mobile.GamePatcher: Lib.Harmony.Ref 2.4.2 (MIT, Andreas Pardeike), and Microsoft.NETCore.App.Ref 9.0.20 (MIT, Microsoft and contributors). These reference assemblies let Cecil read mod attributes on the phone; they are data and are never loaded as executable assemblies. Harmony's reference package license is embedded as `metadata/Harmony.LICENSE`; package notices are under `.tools/nuget/packages/lib.harmony.ref/2.4.2/LICENSE` and `.tools/nuget/packages/microsoft.netcore.app.ref/9.0.20/`. Runtime Harmony remains unavailable: the app weaves supported patches at preparation and replaces the calls.
+Preparation metadata embedded in STS2Mobile.GamePatcher: Lib.Harmony.Ref 2.4.2 (MIT, Andreas Pardeike), and Microsoft.NETCore.App.Ref 9.0.20 (MIT, Microsoft and contributors). These reference assemblies let Cecil read mod attributes on the phone; they are data and are never loaded as executable assemblies. Harmony's reference package license is embedded as `metadata/Harmony.LICENSE`, and the .NET reference package license and notices are embedded as `metadata/Framework.LICENSE` and `metadata/Framework.NOTICES`; package notices are under `.tools/nuget/packages/lib.harmony.ref/2.4.2/LICENSE` and `.tools/nuget/packages/microsoft.netcore.app.ref/9.0.20/`.
+
+## Downloaded build dependencies
+
+Setup downloads version-pinned tools and native components into ignored local directories (`.tools/`, `tools/`, `vendor/`, `analysis/`). Their licenses remain applicable and must accompany any redistribution that requires them. The components above come from these downloads. The rest are used only to build and test, and do not reach the app:
+
+- Godot 4.5.1 editor (.NET build): MIT and the engine's bundled third-party notices. It exports the host project.
+- .NET SDK 10.0.401, the .NET 9.0.10 runtime, and the Mono AOT compiler and build packs: MIT, with their third-party notices. Notices: `tools/ios-dotnet/LICENSE.txt` and `tools/ios-dotnet/ThirdPartyNotices.txt`, and `LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` in each pack under `tools/ios-dotnet/packs/`.
+- Test dependencies (xUnit, the .NET test SDK and their packages): license information carried by the pinned NuGet packages.
+- Python 3.13.9, uv 0.9.7, and Python packages: the licenses included with their distributions.
+
+The repository does not grant a license to the game or relicense third-party components. Generated application bundles and downloaded dependency directories are excluded from the source repository.

@@ -28,9 +28,10 @@ fi
 tar -xzf "$uv_archive" -C .tools/uv --strip-components=1
 export UV_PYTHON_INSTALL_DIR="$repo_root/.tools/python" UV_CACHE_DIR="$repo_root/.tools/uv-cache"
 export UV_PYTHON_PREFERENCE=only-managed UV_NO_MODIFY_PATH=1
-.tools/uv/uv python install 3.13.9 > .work/logs/python-setup.log 2>&1
+python_version="$(/usr/bin/python3 -c 'import json; print(json.load(open("tools/dependencies.json"))["python"])')"
+.tools/uv/uv python install "$python_version" > .work/logs/python-setup.log 2>&1
 if [[ ! -x tools/python/bin/python3 ]]; then
-    .tools/uv/uv venv --python 3.13.9 tools/python >> .work/logs/python-setup.log 2>&1
+    .tools/uv/uv venv --python "$python_version" tools/python >> .work/logs/python-setup.log 2>&1
 fi
 .tools/uv/uv pip sync --require-hashes --only-binary :all: --python tools/python/bin/python3 tools/requirements.txt >> .work/logs/python-setup.log 2>&1
 exec tools/python/bin/python3 tools/setup_ios.py "$@"

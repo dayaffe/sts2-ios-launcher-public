@@ -5,6 +5,9 @@ using System.Threading.Tasks;
 using Godot;
 using STS2Mobile.GamePatcher;
 using STS2Mobile.Launcher;
+using STS2Mobile.Steam.Auth;
+using STS2Mobile.Steam.Connection;
+using STS2Mobile.Steam.Network;
 using STS2Mobile.Platform;
 
 namespace STS2Mobile.FullGame;
@@ -18,8 +21,8 @@ public partial class Launcher : Control
 {
     private const string Reopen = "The game is ready.\nClose the app and open it again from the Home Screen, and the game starts.";
     private const string ReopenAfterFailure = "Close the app, then open it again.";
-    private const string NoGame = EntryScreen.NoGame;
-    private const string Damaged = "The game's pack on this iPhone could not be opened. Download the game again.";
+    private static string NoGame => EntryScreen.NoGameText(LauncherTheme.DeviceNoun());
+    private static string Damaged => $"The game's pack on this {LauncherTheme.DeviceNoun()} could not be opened. Download the game again.";
     private const string Unsupported = "This game version does not run with this app.\nOpen the app again and choose another version under Game version.";
     private const string OpenGameNext = "user://launcher/open-game-next-launch";
     private readonly CancellationTokenSource _stop = new();
@@ -33,17 +36,45 @@ public partial class Launcher : Control
     private IGameEntry? _entry;
     // Why there is no game to start, shown on the first screen until the player gets one.
     private string? _noGameReason;
+    // A screen the player can act on is showing: startup is over, and the app is not waiting to be reopened.
+    private bool _settled;
     private CancellationTokenSource? _attempt;
     private SteamGuardDialog? _guard;
     private bool _gameStarted;
     // The last attempt got past signing in and failed starting the game, so the sign-in is not what to blame.
     private bool _gameStartFailed;
+    // This launch's game loads mods with code, so it holds the Steam sign-in only if the player chose Steam multiplayer before Play.
+    private bool _codeMods;
+    private bool _steamMultiplayer;
+    private double _appearancePoll;
+    private int _screenGeneration;
+
+    private void LeaveSubScreens()
+    {
+        _screenGeneration++;
+        _onWorkshop = false;
+        _onCloudSaves = false;
+        _onBackups = false;
+        _onTools = false;
+        _selectedBackup = null;
+    }
+
+    private void EnterSubScreen(bool onTools = false, bool onCloudSaves = false, bool onBackups = false)
+    {
+        _onWorkshop = false;
+        _onTools = onTools;
+        _onCloudSaves = onCloudSaves;
+        _onBackups = onBackups;
+        if (!onBackups) _selectedBackup = null;
+    }
 
     public override void _Ready()
     {
         SessionStats.Mark("launcher-ready");
         GetTree().Root.CallDeferred(Node.MethodName.AddChild, new SessionStats());
         LauncherOrientation.UsePortrait(GetWindow());
+        LauncherTheme.SyncAppearance(LauncherFolder);
+        GD.Print($"Appearance: {LauncherAppearance.Label(LauncherTheme.ActiveMode)} ({(LauncherTheme.IsDark ? "dark" : "light")}).");
         _view = new LauncherView(this);
         GD.Print($"Screen kept on: {DisplayServer.ScreenIsKeptOn()}.");
         if (OS.GetEnvironment("STS2_SCREEN") is { Length: > 0 } preview)
@@ -60,15 +91,30 @@ public partial class Launcher : Control
         StartupAsync().FireAndForget("Launcher startup");
     }
 
+    private void PollAppearance(double delta)
+    {
+        if (_gameStarted) return;
+        _appearancePoll += delta;
+        if (_appearancePoll < 0.25) return;
+        _appearancePoll = 0;
+        if (LauncherTheme.PollSystemAppearance()) _view?.RefreshTheme();
+        _view?.RefreshSafeArea();
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        if (!_gameStarted) _view?.HandleEdgeSwipe(@event);
+    }
+
     /// <summary>Nothing may load the game's assembly until preparation has made it, so the game comes after it.</summary>
     private async Task StartupAsync()
     {
         if (OS.GetEnvironment("STS2_CHECK_VOICE") == "1") await VoiceRuntimeCheck.RunAsync();
-        ModLaunchSettings.Capture(LauncherFolder, OS.GetEnvironment("STS2_MODS"));
+        ModLaunchSettings.Capture(LauncherFolder, await ModsForThisStartAsync());
         OS.SetEnvironment("STS2_MODS", ModLaunchSettings.Enabled ? "1" : "0");
         GD.Print($"Mods: {(ModLaunchSettings.Enabled ? "on" : "off")}; game assembly: {ModLaunchSettings.AssemblyFile}.");
         string game = GamePreparation.GameFolderOnDisk;
-        _login = new SteamLoginSession(ProjectSettings.GlobalizePath("user://launcher"), new KeychainSecureStorage(), GodotSteamLogger.Instance);
+        _login = new SteamLoginSession(ProjectSettings.GlobalizePath("user://launcher"), new KeychainSecureStorage(), new KeychainTokenVault(), GodotSteamLogger.Instance);
         _saves = new CloudSaveImportFlow(_view, _login);
         _installer = new GameInstaller(game, GameProfile.Known, () => DeviceStorage.FreeBytes(Path.GetDirectoryName(game)!), folder => DeviceStorage.ExcludeFromBackup(folder));
         _install = new GameInstallFlow(_view, _login, _installer, game);
@@ -77,10 +123,12 @@ public partial class Launcher : Control
 
         var prepared = await PrepareGameAsync();
         _modsPrepared = prepared.Status is PreparationStatus.Prepared or PreparationStatus.Cached;
+        _codeMods = CodeModsInThisLaunch();
         if (prepared.Notice != null && ModLaunchSettings.Enabled) _view.SetNotice(Notice.Failure("Mod unavailable", prepared.Notice));
         if (prepared.ModRefused && ModLaunchSettings.Enabled)
         {
             _modRefusal = prepared.Message;
+            GD.Print("Mods refused: ", prepared.Message);
             ShowMods();
             return;
         }
@@ -127,10 +175,24 @@ public partial class Launcher : Control
         _view.ManageRequested += ShowManage;
         _view.ModsToggleRequested += ToggleMods;
         WireMods();
+        WireSettings();
+        WireTools();
+        WireBackups();
         _view.VersionActionRequested += OnVersionAction;
-        _view.SignInAgainRequested += () => _view.ShowStart(_noGameReason == null ? EntryScreen.Welcome : EntryScreen.WelcomeNoGame, canGoBack: true);
+        _view.SignInAgainRequested += () =>
+        {
+            string device = LauncherTheme.DeviceNoun();
+            _view.ShowStart(_noGameReason == null ? EntryScreen.WelcomeText(device) : EntryScreen.WelcomeNoGameText(device), canGoBack: true);
+        };
         _view.SignOutRequested += () => RunAsync(null, "", _ => Task.CompletedTask, SignOutAsync).FireAndForget("Sign out");
-        _view.CloudGetRequested += () => RunAsync(null, "Connecting to Steam...", _login.ConnectAndVerifyAsync, GetCloudSavesAsync).FireAndForget("Cloud saves");
+        _view.AccountRequested += ShowAccount;
+        _view.TokenLockRequested += () => RunAsync(null, "", _ => Task.CompletedTask, SwitchTokenLockAsync).FireAndForget("Token lock");
+        _view.SteamMultiplayerToggled += () =>
+        {
+            _steamMultiplayer = !_steamMultiplayer;
+            GD.Print($"Steam multiplayer this launch: {(_steamMultiplayer ? "on" : "off")}.");
+            ShowEntry();
+        };
         _view.DownloadRequested += carryOn => RunAsync(SetupStep.Ownership, "Verifying Steam ownership...", _login.ConnectAndVerifyAsync, carryOn ? AfterSignInAsync : ChooseVersionAsync).FireAndForget("Download");
         _view.DeleteRequested += () => RunAsync(null, "", _ => Task.CompletedTask, DeleteGameAsync).FireAndForget("Delete");
     }
@@ -148,7 +210,71 @@ public partial class Launcher : Control
     /// A sign-in that has passed Steam's ownership check starts the game here with no connection, so Play works offline. An older sign-in
     /// that has not yet kept its Steam ID verifies once, which keeps it.
     /// </summary>
-    private void Play() => RunAsync(_view.Step == null ? null : SetupStep.Play, "Starting the game...", _login.PrepareToPlayAsync, StartGameAsync).FireAndForget("Play");
+    private void Play()
+    {
+        // This launch's game was prepared before the changes, so it would play without them.
+        if (ModChangesPending)
+        {
+            ShowReopen(ModChangesReopen, openGameNext: true);
+            return;
+        }
+        RunAsync(_view.Step == null ? null : SetupStep.Play, Starting, _ => Task.CompletedTask, PlayAsync).FireAndForget("Play");
+    }
+
+    private string Starting => _codeMods ? ModSignIn.Starting(_steamMultiplayer) : "Starting the game...";
+
+    private async Task PlayAsync(CancellationToken attempt)
+    {
+        if (_codeMods && _login.HasStoredCredentials)
+        {
+            if (!_login.LockToken)
+            {
+                if (!await LockForCodeModsAsync(attempt)) return;
+            }
+            else if (!_login.TokenLocked)
+            {
+                bool locked = await _login.TryRelockTokenAsync(attempt);
+                GD.Print($"Steam sign-in silent lock attempt before code mods (in use: {locked}).");
+            }
+        }
+        await _login.PrepareToPlayAsync(attempt);
+        await StartGameAsync(attempt);
+    }
+
+    /// <summary>
+    /// Code mods are on and the player had turned off the lock on the Steam sign-in, which playing with them needs: asks to turn it back
+    /// on. A phone with no passcode cannot lock it, so it plays and is told why. False, back on the first screen, when it stays off.
+    /// </summary>
+    private async Task<bool> LockForCodeModsAsync(CancellationToken attempt)
+    {
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Answered(bool first) => answer.TrySetResult(first);
+        _view.ChoiceMade += Answered;
+        try
+        {
+            _view.ShowChoice(ModSignIn.LockQuestion, ModSignIn.LockConfirm, ModSignIn.LockCancel, canGoBack: true, heading: ModSignIn.Heading);
+            if (!await answer.Task.WaitAsync(attempt))
+            {
+                ShowEntry();
+                return false;
+            }
+        }
+        finally { _view.ChoiceMade -= Answered; }
+        _view.ShowWorking(SteamAccount.Working);
+        bool done;
+        try { done = await _login.SetTokenLockAsync(true, attempt); }
+        catch (SteamTokenUnavailableException error) when (error.InnerException != null) { done = false; }
+        if (!done)
+        {
+            _view.SetNotice(Notice.Failure("Not changed", SteamAccount.NotChanged));
+            ShowEntry();
+            return false;
+        }
+        GD.Print($"Steam sign-in lock turned on to play with code mods (in use: {_login.TokenLocked}).");
+        if (!_login.TokenLocked) _view.SetNotice(Notice.Failure("No passcode", ModSignIn.NoPasscodeFor(LauncherTheme.DeviceNoun())));
+        _view.ShowProgress(Starting, -1, canGoBack: true);
+        return true;
+    }
 
     /// <summary>Makes the game's assembly and pack from what is in the folder, offering to try again if that fails.</summary>
     private async Task<PreparationResult> PrepareGameAsync()
@@ -176,14 +302,14 @@ public partial class Launcher : Control
 
     private static string PreparationFailure(Exception error) => error switch
     {
-        IOException { HResult: 28 } => "This iPhone ran out of space while preparing the game. Free up some space and try again.",
+        IOException { HResult: 28 } => $"This {LauncherTheme.DeviceNoun()} ran out of space while preparing the game. Free up some space and try again.",
         _ => "The game could not be prepared (" + error.GetType().Name + "). What was done is kept, so trying again carries on.",
     };
 
     private void ShowTextures(int done, int total)
     {
         _view.Step = SetupStep.Prepare;
-        if (done < total) _view.ShowProgress($"Converting the game's textures for this iPhone: {done} of {total}.\nThis happens once. If you leave this app, it carries on from here when you come back.", done / (double)total);
+        if (done < total) _view.ShowProgress($"Converting the game's textures for this {LauncherTheme.DeviceNoun()}: {done} of {total}.\nThis happens once. If you leave this app, it carries on from here when you come back.", done / (double)total);
         else _view.ShowProgress("Writing the game's pack.\nThis happens once and is nearly done.", -1);
     }
 
@@ -215,6 +341,7 @@ public partial class Launcher : Control
     /// <param name="openGameNext">The next launch goes straight on to the game, if there is a sign-in to do that with. Not after a failure, which would only repeat it.</param>
     private void ShowReopen(string status, bool openGameNext = false)
     {
+        _settled = false;
         _view.Step = openGameNext ? SetupStep.Reopen : null;
         if (openGameNext && _login?.HasStoredCredentials == true)
         {
@@ -236,13 +363,15 @@ public partial class Launcher : Control
     /// <param name="failed">The message is why the last attempt failed, so the stored sign-in may need replacing.</param>
     private void ShowEntry(string? message = null, bool failed = false)
     {
+        _settled = true;
+        LeaveSubScreens();
         bool underWay = _installer.Pending != null;
         // The player left a download or it stopped: the game that was here may be gone.
         if (underWay) _noGameReason ??= NoGame;
         bool signedIn = _login.HasStoredCredentials;
         var (version, branch, update) = _noGameReason == null ? InstalledSummary() : default;
         var screen = EntryScreen.For(new LauncherFacts(signedIn, signedIn ? _login.AccountName : null, _noGameReason, underWay, version, branch, update, ModLaunchSettings.Enabled,
-            _login.OwnershipConfirmed), message, failed);
+            _login.OwnershipConfirmed, ModChangesPending, UnlockAllRequest.IsQueued(LauncherFolder), AppAbout.Version()?.Version, _codeMods, _steamMultiplayer, LauncherTheme.DeviceNoun()), message, failed);
         _view.Step = screen.Kind switch
         {
             EntryKind.SignIn => _noGameReason != null ? SetupStep.SignIn : null,
@@ -254,25 +383,19 @@ public partial class Launcher : Control
 
     private void ToggleMods()
     {
-        bool enabled = !ModLaunchSettings.Enabled;
+        int scroll = _view.ScrollPosition;
+        bool enabled = !ModLaunchSettings.Read(LauncherFolder);
         try
         {
             ModLaunchSettings.Write(LauncherFolder, enabled);
-            GD.Print($"Mods saved: {(enabled ? "on" : "off")}; reopen required.");
-            ShowReopen($"Mods will be {(enabled ? "on" : "off")}.\nClose the app and open it again to play {(enabled ? "with" : "without")} mods.");
+            _modsSwitchChanged = true;
+            GD.Print($"Mods saved: {(enabled ? "on" : "off")}; applies after reopening.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             _view.SetNotice(Notice.Failure("Mods unchanged", "The choice could not be saved. Try again."));
-            ShowMods();
         }
-    }
-
-    private async Task GetCloudSavesAsync(CancellationToken attempt)
-    {
-        var (result, status) = await _saves.GetAsync(attempt);
-        _view.SetNotice(result);
-        ShowEntry(status);
+        ShowMods(preserveScroll: scroll);
     }
 
     /// <summary>Runs one attempt: connecting, then what the player asked for. Only one runs at a time.</summary>
@@ -280,6 +403,7 @@ public partial class Launcher : Control
     private async Task RunAsync(SetupStep? step, string status, Func<CancellationToken, Task> signIn, Func<CancellationToken, Task> then)
     {
         if (_attempt != null) return;
+        _screenGeneration++;
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         _attempt = attempt;
         // Something new has started, so how the last thing ended no longer applies.
@@ -293,7 +417,10 @@ public partial class Launcher : Control
         }
         catch (OperationCanceledException) when (attempt.IsCancellationRequested && !_stop.IsCancellationRequested)
         {
-            ShowEntry();
+            if (_onCloudSaves) await OpenCloudSavesAsync();
+            else if (_onBackups) await OpenBackupsAsync();
+            else if (_onTools) await OpenToolsAsync();
+            else ShowEntry();
         }
         catch (Exception error)
         {
@@ -333,7 +460,7 @@ public partial class Launcher : Control
         // The game that was there is gone, so nothing can go back to it.
         _noGameReason = NoGame;
         _view.Step = SetupStep.Prepare;
-        _view.ShowProgress("Patching the game's code for this iPhone.", -1);
+        _view.ShowProgress($"Patching the game's code for this {LauncherTheme.DeviceNoun()}.", -1);
         var prepared = await PrepareGameAsync();
         if (prepared.Status == PreparationStatus.Prepared) await FinishSetupAsync();
         else
@@ -347,7 +474,7 @@ public partial class Launcher : Control
     {
         await _install.DeleteAsync(attempt);
         _noGameReason = NoGame;
-        _view.SetNotice(GameInstallMessages.DeletedNotice);
+        _view.SetNotice(GameInstallMessages.DeletedNoticeFor(LauncherTheme.DeviceNoun()));
         ShowEntry();
     }
 
@@ -357,12 +484,13 @@ public partial class Launcher : Control
     /// </summary>
     private async Task SignOutAsync(CancellationToken attempt)
     {
+        string device = LauncherTheme.DeviceNoun();
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Answered(bool first) => answer.TrySetResult(first);
         _view.ChoiceMade += Answered;
         try
         {
-            _view.ShowChoice(SignOut.Question, SignOut.ConfirmLabel, SignOut.CancelLabel, canGoBack: true, heading: SignOut.Heading);
+            _view.ShowChoice(SignOut.QuestionFor(device), SignOut.ConfirmLabel, SignOut.CancelLabel, canGoBack: true, heading: SignOut.Heading);
             if (!await answer.Task.WaitAsync(attempt))
             {
                 ShowEntry();
@@ -372,25 +500,60 @@ public partial class Launcher : Control
         finally { _view.ChoiceMade -= Answered; }
         _view.ShowWorking(SignOut.Working);
         var result = await _login.SignOutAsync(attempt);
-        _view.SetNotice(SignOut.Result(result));
+        _view.SetNotice(SignOut.Result(result, device));
         ShowEntry();
+    }
+
+    /// <summary>Turns the Face ID or passcode lock on the stored sign-in on or off, then shows the account again with how it went.</summary>
+    private async Task SwitchTokenLockAsync(CancellationToken attempt)
+    {
+        bool wanted = !_login.LockToken;
+        _view.ShowWorking(SteamAccount.Working);
+        bool done;
+        try { done = await _login.SetTokenLockAsync(wanted, attempt); }
+        catch (SteamTokenUnavailableException error) when (error.InnerException != null) { done = false; }
+        if (!done) _view.SetNotice(Notice.Failure("Not changed", SteamAccount.NotChanged));
+        else if (wanted && !_login.TokenLocked) _view.SetNotice(Notice.Failure("No passcode", SteamAccount.NoPasscodeFor(LauncherTheme.DeviceNoun())));
+        ShowAccount();
+    }
+
+    private void ShowAccount()
+    {
+        LeaveSubScreens();
+        _view.ShowAccount(_login.AccountName, _login.LockToken, _login.TokenLocked);
     }
 
     private async Task StartGameAsync(CancellationToken attempt)
     {
         await _saves.OfferAsync(attempt);
-        _view.ShowProgress("Starting the game...", -1);
+        // The game gets a connection of its own that reads the token and connects on the first lobby request, so binding the account
+        // also works offline and nothing the launcher unlocked stays in memory while the game runs. With code mods it gets one only when
+        // the player chose Steam multiplayer, and that one signs in now, before any mod loads, and never reads the token again.
+        SteamConnection? connection = null;
+        if (!_codeMods || _steamMultiplayer)
+        {
+            connection = _login.ConnectionForGame(signInOnce: _codeMods);
+            if (_codeMods) connection.Client.DebugNetworkListener = new ModSteamCallListener();
+            if (_codeMods && !await SignInForMultiplayerAsync(connection, attempt)) return;
+        }
+        else
+        {
+            _login.ReleaseRefreshToken();
+            GD.Print("Steam multiplayer off for this launch with code mods: the game gets no Steam connection and mods no Steam lobbies.");
+        }
+        _view.ShowProgress(Starting, -1);
         // The game's own start check: answered from the stored sign-in, which Play has just required, so it needs no connection either.
         RuntimeServices.BindOwnershipVerifier(() => Task.FromResult(_login.OwnershipConfirmed));
         RuntimeServices.BindAccount(_login.SteamId, _login.PlayerName);
-        // Steam connects on the first lobby request so binding the account also works offline.
-        _lobbies = new SteamLobbies(_login.Connection, _login.SteamId, GodotSteamLogger.Instance);
+        if (connection != null) _lobbies = new SteamLobbies(connection, _login.SteamId, GodotSteamLogger.Instance);
         RuntimeServices.BindLobbies(_lobbies);
         SessionStats.Mark("game-start");
+        try { GameLog.MarkGameLaunchStarted(ProjectSettings.GlobalizePath("user://")); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { GD.PushWarning("Could not mark game launch log: " + error.Message); }
         try
         {
             var graphics = PhoneGraphicsSettings.Load(ProjectSettings.GlobalizePath("user://" + PhoneGraphicsSettings.FileName));
-            await LauncherOrientation.UseGameAsync(GetWindow(), graphics.StartInPortrait);
+            await LauncherOrientation.UseGameAsync(GetWindow(), graphics.StartInPortrait, graphics.ScreenFit);
             await StartEntryAsync();
         }
         catch when (_entry?.GameCreated != true)
@@ -409,13 +572,51 @@ public partial class Launcher : Control
         SessionStats.Mark("main-menu");
     }
 
+    /// <summary>
+    /// A launch with code mods and Steam multiplayer signs in before the game starts, so its one Face ID prompt comes right after Play,
+    /// and keeps the connection open for the launch: it does not read the token again, so a connection that closed would stay closed.
+    /// False, back on the first screen with why, when the sign-in failed or was not unlocked.
+    /// </summary>
+    private async Task<bool> SignInForMultiplayerAsync(SteamConnection connection, CancellationToken attempt)
+    {
+        _view.ShowProgress(ModSignIn.SigningIn, -1, canGoBack: true);
+        connection.SuspendIdleTimeout();
+        try
+        {
+            await Task.Run(connection.SignIn, attempt).WaitAsync(attempt);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            GD.PushWarning("Steam multiplayer sign-in failed: " + error.GetType().Name + ": " + error.Message);
+            _login.ReleaseRefreshToken();
+            _view.SetNotice(Notice.Failure(ModSignIn.NotSignedIn, SignInFailure.Describe(error, LauncherTheme.DeviceNoun()) + ModSignIn.PlayWithout));
+            ShowEntry();
+            return false;
+        }
+        GD.Print("Steam multiplayer on for this launch with code mods: signed in before the game, connection kept open, the sign-in token not read again.");
+        return true;
+    }
+
     /// <summary>Starts the game. <c>STS2_START_FAILURE</c> stands in for a failure at this point, to test the words shown with nobody there.</summary>
     private Task StartEntryAsync() => OS.GetEnvironment("STS2_START_FAILURE") switch
     {
         "unsupported" => throw new MissingMethodException("Test of the unsupported version message."),
         "start" => throw new InvalidOperationException("Test of a failure before the game begins."),
-        _ => _entry!.StartAsync(),
+        _ => StartCheckedEntryAsync(),
     };
+
+    /// <summary>
+    /// From here on .NET looks up and connects to only the hosts NETWORK.md lists and the relays approved for this start. Steam Cloud's
+    /// storage hosts go once the game is created, before its loader runs any mod: only the launcher's Get and Send use them, also after
+    /// a start that failed before that point, and their names are open to anyone to register.
+    /// </summary>
+    private Task StartCheckedEntryAsync()
+    {
+        if (NetworkNameCheck.Install(host => SteamNetworkPolicy.IsAllowedHost(host) || GameNetworkPolicy.IsAllowedHost(host) ||
+                PhoneRelayConnector.IsApprovedHost(host) || _entry?.GameCreated != true && SteamNetworkPolicy.IsCloudStorageHost(host)))
+            GD.Print("Network: .NET's name lookups and connections are checked from here on.");
+        return _entry!.StartAsync();
+    }
 
     /// <summary>Compiles shaders ahead of play. A failure costs smoothness, never the game. The progress is on UIKit's screen, since the engine's may stop drawing.</summary>
     private async Task WarmShadersAsync(CancellationToken attempt)
@@ -427,7 +628,7 @@ public partial class Launcher : Control
                 if (done % 10 == 0 || done == total)
                     GD.Print($"Warmup: {done} of {total} at {DateTime.Now:HH:mm:ss}. Footprint {MemoryFootprint.Read().Current / (1024 * 1024)} MB, thermal state {DevicePower.ThermalState()}.");
                 _view.ShowOverEngine(
-                $"Preparing effects for this iPhone so the game does not pause during play: step {done} of {total}.\nThis happens once and takes a few minutes. If you leave this app, it carries on from here when you come back.", done / (double)Math.Max(total, 1));
+                $"Preparing effects for this {LauncherTheme.DeviceNoun()} so the game does not pause during play: step {done} of {total}.\nThis happens once and takes a few minutes. If you leave this app, it carries on from here when you come back.", done / (double)Math.Max(total, 1));
             }, attempt);
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -447,12 +648,11 @@ public partial class Launcher : Control
     private void GoBack()
     {
         if (_modQuestion != null) { _modQuestion.TrySetResult(false); return; }
-        if (_attempt != null) _attempt.Cancel();
-        else
-        {
-            _view.SetNotice(null);
-            ShowEntry();
-        }
+        if (WorkshopBack()) return;
+        if (_attempt != null) { _attempt.Cancel(); return; }
+        if (BackupsBack()) return;
+        _view.SetNotice(null);
+        ShowEntry();
     }
 
     private void ShowFailure(Exception error)
@@ -470,7 +670,7 @@ public partial class Launcher : Control
             _gameStartFailed = false;
             _view.SetNotice(atStart
                 ? Notice.Failure("Game did not start", SignInFailure.DescribeGameStart(error))
-                : Notice.Failure("Could not continue", SignInFailure.Describe(error)));
+                : Notice.Failure("Could not continue", SignInFailure.Describe(error, LauncherTheme.DeviceNoun())));
             ShowEntry(failed: !atStart);
         }
     }
@@ -479,7 +679,15 @@ public partial class Launcher : Control
     {
         // Against the progress lines' times, these show whether iOS really stopped the work while the player was away.
         if (what == NotificationApplicationPaused) GD.Print($"App left at {DateTime.Now:HH:mm:ss}.");
-        else if (what == NotificationApplicationResumed) GD.Print($"App back at {DateTime.Now:HH:mm:ss}.");
+        else if (what == NotificationApplicationResumed)
+        {
+            GD.Print($"App back at {DateTime.Now:HH:mm:ss}.");
+            if (!_gameStarted)
+            {
+                if (LauncherTheme.SyncAppearance(LauncherFolder)) _view?.RefreshTheme();
+                _view?.RefreshSafeArea();
+            }
+        }
         if (what == NotificationApplicationPaused && _gameStarted) _entry!.FlushSaves();
     }
 

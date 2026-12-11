@@ -14,6 +14,7 @@ public static class RuntimeServices
     private static ulong _steamId;
     private static string? _displayName;
     private static readonly ConcurrentDictionary<ulong, string> BridgeNames = new();
+    private static Action? _progressLoaded;
 
     public static void BindOwnershipVerifier(Func<Task<bool>> verifyOwnership)
     {
@@ -42,11 +43,13 @@ public static class RuntimeServices
         _displayName = displayName;
     }
 
-    /// <summary>Steam lobbies on the signed-in account, for imported multiplayer mods. Bound with the account.</summary>
-    public static void BindLobbies(ISteamLobbies lobbies)
+    /// <summary>
+    /// The phone's services for imported multiplayer mods, bound with the account: Steam lobbies on the signed-in account, or none
+    /// in a launch with code mods whose player did not choose Steam multiplayer, so that <see cref="Multiplayer.Lobbies"/> stays null.
+    /// </summary>
+    public static void BindLobbies(ISteamLobbies? lobbies)
     {
-        ArgumentNullException.ThrowIfNull(lobbies);
-        Multiplayer.BindLobbies(lobbies);
+        if (lobbies != null) Multiplayer.BindLobbies(lobbies);
         Multiplayer.ProfilePrompt = RequestSteamProfile;
         Multiplayer.Voice = new PhoneVoiceDevice();
     }
@@ -74,9 +77,23 @@ public static class RuntimeServices
         Multiplayer.ProfilePrompt = null;
         Multiplayer.Voice = null;
         BridgeNames.Clear();
+        Volatile.Write(ref _progressLoaded, null);
         _steamId = 0;
         _displayName = null;
     }
+
+    /// <summary>Runs <paramref name="action"/> the first time the game has read the player's progress, before its main menu.</summary>
+    public static void WhenProgressLoaded(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        Volatile.Write(ref _progressLoaded, action);
+    }
+
+    /// <summary>
+    /// The game has read the player's progress (patched in at the end of <c>SaveManager.InitProgressData</c>) and has not drawn its main
+    /// menu yet, so a change made here is what the menu shows.
+    /// </summary>
+    public static void ProgressLoaded() => Interlocked.Exchange(ref _progressLoaded, null)?.Invoke();
 
     public static ulong GetLocalPlayerId() => _steamId != 0 ? _steamId : throw new InvalidOperationException("Steam account not bound.");
 

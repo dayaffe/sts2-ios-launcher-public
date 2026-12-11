@@ -100,20 +100,23 @@ internal sealed class PortraitLayout
 
     public void Attach(SceneTree tree, bool initialPortrait)
     {
+        if (_tree != null) Detach();
         _tree = tree;
         SafeAreaCanvas.SetPortrait(initialPortrait);
         tree.Root.SizeChanged += OnRootSizeChanged;
         tree.NodeAdded += OnNodeAdded;
         tree.ProcessFrame += OnProcessFrame;
+        RenderingServer.FramePreDraw += OnFramePreDraw;
         QueueApply();
     }
 
     public void Detach()
     {
         if (_tree == null) return;
-        _tree.Root.SizeChanged -= OnRootSizeChanged;
+        if (GodotObject.IsInstanceValid(_tree.Root)) _tree.Root.SizeChanged -= OnRootSizeChanged;
         _tree.NodeAdded -= OnNodeAdded;
         _tree.ProcessFrame -= OnProcessFrame;
+        RenderingServer.FramePreDraw -= OnFramePreDraw;
         _tree = null;
     }
 
@@ -130,6 +133,8 @@ internal sealed class PortraitLayout
 
     private async Task FollowGeometryRotationAsync(SceneTree tree, bool portrait, int generation)
     {
+        bool applied = false;
+        int settleRemaining = 30;
         for (int frame = 0; frame < 60; frame++)
         {
             if (_switchGeneration != generation || !GodotObject.IsInstanceValid(tree.Root)) return;
@@ -137,19 +142,63 @@ internal sealed class PortraitLayout
             if (_switchGeneration != generation || !GodotObject.IsInstanceValid(tree.Root)) return;
             Vector2I size = DisplayServer.WindowGetSize();
             bool rotated = portrait ? size.Y >= size.X : size.X >= size.Y;
-            if (rotated && frame >= 2)
+            if (!applied && rotated && frame >= 2)
             {
+                applied = true;
                 UpdateWindowCanvas(tree.Root);
                 ApplyImmediate();
                 FinishRestore(portrait);
                 GD.Print($"Orientation switched live to {(portrait ? "portrait" : "landscape")}: window {size.X}x{size.Y}, canvas {tree.Root.ContentScaleSize.X}x{tree.Root.ContentScaleSize.Y}.");
                 if (ScreenOrientation.GestureState() is { } gestures) GD.Print($"Edge gestures: {gestures}.");
-                return;
+                if (portrait) return;
+                continue;
+            }
+            if (applied && !portrait)
+            {
+                // UIKit can finish updating safeAreaInsets several frames after bounds flip during rotation animation.
+                SyncLandscapeCanvas();
+                if (--settleRemaining <= 0) return;
             }
         }
-        UpdateWindowCanvas(tree.Root);
-        ApplyImmediate();
-        FinishRestore(portrait);
+        if (!applied)
+        {
+            UpdateWindowCanvas(tree.Root);
+            ApplyImmediate();
+            FinishRestore(portrait);
+        }
+        else if (!portrait)
+        {
+            SyncLandscapeCanvas();
+        }
+    }
+
+    /// <summary>Applies a landscape Screen Fit choice live with zero restart.</summary>
+    public void ApplyScreenFit(ScreenFit fit)
+    {
+        SafeAreaCanvas.SetScreenFit(fit);
+        if (_tree == null || !GodotObject.IsInstanceValid(_tree.Root) || SafeAreaCanvas.IsPortrait) return;
+        UpdateWindowCanvas(_tree.Root);
+        Vector2I size = DisplayServer.WindowGetSize();
+        GD.Print($"Screen fit applied live: {fit}, window {size.X}x{size.Y}, canvas {_tree.Root.ContentScaleSize.X}x{_tree.Root.ContentScaleSize.Y} ({_tree.Root.ContentScaleAspect}), sideInset={SafeAreaCanvas.SideInset():0.####}.");
+        if (SafeAreaCanvas.DebugState() is { } safeState) GD.Print($"Safe area state: {safeState} displaySafe={DisplayServer.GetDisplaySafeArea()}.");
+    }
+
+    /// <summary>Ensures the landscape root window matches SafeAreaCanvas.Layout without altering portrait state.</summary>
+    public void SyncLandscapeCanvas()
+    {
+        if (_tree == null || !GodotObject.IsInstanceValid(_tree.Root) || SafeAreaCanvas.IsPortrait) return;
+        Window root = _tree.Root;
+        Vector2I size = DisplayServer.WindowGetSize();
+        if (size.X <= size.Y) return;
+        long aspect = SafeAreaCanvas.Layout(size.X, size.Y, out int cw, out int ch);
+        var desiredAspect = (Window.ContentScaleAspectEnum)aspect;
+        var desiredSize = new Vector2I(cw, ch);
+        if (root.ContentScaleAspect != desiredAspect || root.ContentScaleSize != desiredSize)
+        {
+            root.ContentScaleAspect = desiredAspect;
+            root.ContentScaleSize = desiredSize;
+            GD.Print($"Landscape canvas synced: fit={SafeAreaCanvas.ScreenFit} sideInset={SafeAreaCanvas.SideInset():0.####} window={size.X}x{size.Y} canvas={cw}x{ch} ({desiredAspect}).");
+        }
     }
 
     /// <summary>The window has turned back to landscape and the layout was put back at its final size: nothing is left to restore.</summary>
@@ -168,7 +217,11 @@ internal sealed class PortraitLayout
         root.ContentScaleSize = new Vector2I(cw, ch);
     }
 
-    private void OnRootSizeChanged() => QueueApply();
+    private void OnRootSizeChanged()
+    {
+        if (!SafeAreaCanvas.IsPortrait) SyncLandscapeCanvas();
+        QueueApply();
+    }
 
     private void OnNodeAdded(Node node)
     {
@@ -199,6 +252,13 @@ internal sealed class PortraitLayout
         _fit.OnProcessFrame(_tree.Root, capHeight);
         _menus.OnProcessFrame(_tree.Root, capHeight);
         _overlays.OnProcessFrame(_tree.Root);
+    }
+
+    private void OnFramePreDraw()
+    {
+        if (_tree == null || !SafeAreaCanvas.IsPortrait || !GodotObject.IsInstanceValid(_tree.Root))
+            return;
+        _combat.OnFramePreDraw(_tree);
     }
 
     internal static float ComputeCapHeight(Window root)

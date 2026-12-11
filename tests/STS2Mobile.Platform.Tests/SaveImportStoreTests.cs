@@ -170,6 +170,10 @@ public sealed class SaveImportStoreTests : IDisposable
         Assert.False(_imports.WasOffered(Account, fingerprint));
         _imports.RememberOffer(Account, fingerprint);
         Assert.True(_imports.WasOffered(Account, fingerprint));
+        string updated = SaveImportStore.Fingerprint([("a", "dd")]);
+        _imports.RememberOffer(Account, updated);
+        Assert.True(_imports.WasOffered(Account, updated));
+        Assert.False(File.Exists(Path.Combine(_sandbox, $"save-import/cloud-offered-{Account}.txt.partial")));
         Assert.False(_imports.WasOffered(Account, SaveImportStore.Fingerprint([("a", "cc")])));
         Assert.False(_imports.WasOffered(OtherAccount, fingerprint));
     }
@@ -269,6 +273,7 @@ public sealed class SaveImportStoreTests : IDisposable
             new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc));
 
         Assert.EndsWith(Path.Combine("save-backups", "20261102T090000Z-steam-cloud"), backup);
+        Assert.False(File.Exists(Path.Combine(backup, "manifest.json.partial")));
         Assert.Equal("cloud progress", File.ReadAllText(Path.Combine(backup, "files/profile1/saves/progress.save")));
         string manifest = File.ReadAllText(Path.Combine(backup, "manifest.json"));
         Assert.Contains(Sha1("cloud progress"), manifest);
@@ -284,6 +289,44 @@ public sealed class SaveImportStoreTests : IDisposable
         Assert.Throws<InvalidDataException>(() => _imports.BackUpCloud(Account, [], at));
         Assert.Throws<InvalidDataException>(() => _imports.BackUpCloud(Account, [Save("profile.save", "a"), Save("profile.save", "b")], at));
     }
+
+    [Fact]
+    public void SummarizesStandardAndModdedSavesSeparatelyExcludingModSidecars()
+    {
+        Put($"steam/{Account}/modded/profile1/saves/progress.save", "newer modded progress");
+        Put($"steam/{Account}/modded/quickmatch_voice.json", "sidecar");
+        File.SetLastWriteTimeUtc(Path.Combine(_sandbox, $"steam/{Account}/profile1/saves/progress.save"), new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(Path.Combine(_sandbox, $"steam/{Account}/profile1/saves/current_run.save"), new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(Path.Combine(_sandbox, $"steam/{Account}/modded/profile1/saves/progress.save"), new DateTime(2026, 11, 5, 12, 0, 0, DateTimeKind.Utc));
+
+        var modded = _imports.ListSaves(Account, SaveSetKind.Modded);
+        Assert.Equal(["profile1/saves/progress.save"], modded.Select(file => file.Name));
+        Assert.Equal(Bytes("newer modded progress"), _imports.ReadSave(Account, "profile1/saves/progress.save", SaveSetKind.Modded));
+        Assert.Throws<ArgumentException>(() => _imports.ReadSave(Account, "quickmatch_voice.json", SaveSetKind.Modded));
+
+        var summary = _imports.SummarizeLocal(Account);
+        Assert.Equal(2, summary.Standard.Files);
+        Assert.Equal(1, summary.Modded.Files);
+        Assert.False(summary.ModdedMatchesStandard);
+        Assert.True(summary.ModdedIsNewer);
+    }
+
+    [Fact]
+    public void SameSecondBackupsDoNotCollide()
+    {
+        var at = new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);
+        string first = _imports.BackUpCloud(Account, [Save("profile.save", "a")], at);
+        string second = _imports.BackUpCloud(Account, [Save("profile.save", "b")], at);
+        Assert.NotEqual(first, second);
+        Assert.True(Directory.Exists(first));
+        Assert.True(Directory.Exists(second));
+    }
+
+    [Theory]
+    [InlineData(@"user://profile1\saves\progress.save", "profile1/saves/progress.save")]
+    [InlineData(@"./profile1\saves\prefs.save", "profile1/saves/prefs.save")]
+    public void NormalizesCloudPathSeparatorsAndPrefixes(string raw, string expected) =>
+        Assert.Equal(expected, SaveImportStore.NormalizeCloudPath(raw));
 
     private string StageCloudSaves() => Stage("20261010T000000Z", Account,
         ("profile.save", "p", "p"),

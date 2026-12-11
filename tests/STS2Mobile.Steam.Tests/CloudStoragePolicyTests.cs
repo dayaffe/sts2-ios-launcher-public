@@ -7,6 +7,8 @@ public class CloudStoragePolicyTests
     public static TheoryData<string> CloudStorageAddresses =>
     [
         "https://steamcloud-us-west3.s3.dualstack.us-west-2.amazonaws.com/2868840/abc?X-Amz-Signature=secret",
+        "https://steamcloud-fra.s3.eu-central-1.amazonaws.com/2868840/abc?X-Amz-Signature=secret",
+        "https://steamcloud-ap1.s3.dualstack.ap-southeast-3.amazonaws.com/2868840/abc",
         "https://steamcloud-tokyo.storage.googleapis.com/2868840/a?sig=secret",
         "https://steamcloud-us-west1.storage.googleapis.com/a",
         "https://steamcloud-hk.storage.googleapis.com/a",
@@ -30,7 +32,8 @@ public class CloudStoragePolicyTests
     [InlineData("https://user:pw@steamcloud-us-west3.s3.dualstack.us-west-2.amazonaws.com/a")]
     [InlineData("https://steamcloud-us-west3.s3.dualstack.us-west-2.amazonaws.com/a#fragment")]
     [InlineData("https://attacker.s3.dualstack.us-west-2.amazonaws.com/a")]
-    [InlineData("https://steamcloud-us-west3.s3.us-west-2.amazonaws.com/a")]
+    [InlineData("https://attacker.s3.us-west-2.amazonaws.com/a")]
+    [InlineData("https://steamcloud-us-west3.s3.amazonaws.com/a")]
     [InlineData("https://steamcloud-us-west3.s3.dualstack.us-west-2.amazonaws.com.attacker.test/a")]
     [InlineData("https://x.steamcloud-us-west3.s3.dualstack.us-west-2.amazonaws.com/a")]
     [InlineData("https://steamcloud-.s3.dualstack.us-west-2.amazonaws.com/a")]

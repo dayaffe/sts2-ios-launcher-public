@@ -18,8 +18,9 @@ internal static class GameAssemblies
 {
     private static readonly Dictionary<string, string> Sha256 = new()
     {
-        ["0.113.0"] = "d009478a54a9b7c2396924a89618c50f9dcbf1503ee3fdb1e8d4aeee3bd66f24",
+        ["0.111.1"] = "0dba5816282c6483d9305032acbe1a9be1e5e31b505421834ef7d1e786c19abf",
         ["0.113.1"] = "a671e9efb86a7b80405133105665867b053c787670d475b4347cf5ccc15cb5fb",
+        ["0.114.0"] = "ae309f852fb69204a59c04b7b5af63acc839829c65c1349777621ce616e65310",
     };
 
     /// <summary>A folder holding that version's <c>sts2.dll</c> with what it needs to be prepared.</summary>
@@ -252,11 +253,11 @@ public sealed class GameReferenceTests : IDisposable
         finally { Directory.Delete(output, recursive: true); }
     }
 
-    [GameAssemblyFact("0.113.0")]
-    public void Version0_113_0HasEveryReference() => HasEveryReference("0.113.0");
+    [GameAssemblyFact("0.114.0")]
+    public void Version0_114_0HasEveryReference() => HasEveryReference("0.114.0");
 
-    [GameAssemblyFact("0.113.1")]
-    public void Version0_113_1HasEveryReference() => HasEveryReference("0.113.1");
+    [GameAssemblyFact("0.111.1")]
+    public void Version0_111_1HasEveryReference() => HasEveryReference("0.111.1");
 
     [GameAssemblyFact("0.113.1")]
     public void TheRealGameLackingAReferencedMemberIsRefused()

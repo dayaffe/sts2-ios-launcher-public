@@ -21,13 +21,14 @@ public sealed class CloudClientUploadTests : IDisposable
     private static readonly DateTimeOffset Changed = DateTimeOffset.FromUnixTimeSeconds(1_790_845_763);
     private static readonly byte[] Small = "progress"u8.ToArray();
     private readonly FakeCloud _steam = new();
+    private readonly RecordingTransport _downloads = new();
     private readonly RecordingTransport _storage = new();
     private readonly List<TimeSpan> _waits = [];
     private readonly CloudClient _cloud;
 
     public CloudClientUploadTests()
     {
-        _cloud = new CloudClient(_steam, new HttpClient(new SteamOnlyHandler(new RecordingTransport(), CloudStorageAccess.Download)),
+        _cloud = new CloudClient(_steam, new HttpClient(new SteamOnlyHandler(_downloads, CloudStorageAccess.Download)),
             new HttpClient(new SteamOnlyHandler(_storage, CloudStorageAccess.Upload)), new NullLogger(),
             (pause, _) => { _waits.Add(pause); return Task.CompletedTask; });
         _steam.Answer<CCloud_ClientBeginFileUpload_Request>(request => Blocks(request.file_size));
@@ -49,6 +50,7 @@ public sealed class CloudClientUploadTests : IDisposable
         Assert.Equal(SHA1.HashData(Small), begin.file_sha);
         Assert.Equal((ulong)Changed.ToUnixTimeSeconds(), begin.time_stamp);
         Assert.Equal(77UL, begin.upload_batch_id);
+        Assert.Equal(uint.MaxValue, begin.platforms_to_sync);
         Assert.False(begin.can_encrypt);
         Assert.False(begin.is_shared_file);
 
@@ -238,6 +240,94 @@ public sealed class CloudClientUploadTests : IDisposable
         Assert.Equal([91UL, 91UL], completes.Select(complete => complete.batch_id));
         Assert.Equal([(uint)EResult.OK, (uint)EResult.Fail], completes.Select(complete => complete.batch_eresult));
         Assert.Empty(_storage.Requests);
+    }
+
+    [Fact]
+    public async Task UploadDoesNotInjectContentTypeWhenSteamOmitsIt()
+    {
+        _steam.Answer<CCloud_ClientBeginFileUpload_Request>(request =>
+        {
+            var response = new CCloud_ClientBeginFileUpload_Response();
+            response.block_requests.Add(Block(4, 0, request.file_size));
+            return response;
+        });
+        Assert.True(await _cloud.UploadAsync("profile.save", Small, Changed, 0, CancellationToken.None));
+        var sent = Assert.Single(_storage.Requests);
+        Assert.False(sent.Headers.ContainsKey("Content-Type"));
+    }
+
+    [Fact]
+    public async Task UploadRetriesTransientStorageServerError()
+    {
+        int calls = 0;
+        var transport = new FuncTransport(_ => new HttpResponseMessage(++calls == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK));
+        using var cloud = new CloudClient(_steam, new HttpClient(new SteamOnlyHandler(_downloads, CloudStorageAccess.Download)),
+            new HttpClient(new SteamOnlyHandler(transport, CloudStorageAccess.Upload)), new NullLogger(),
+            (pause, _) => { _waits.Add(pause); return Task.CompletedTask; });
+        Assert.True(await cloud.UploadAsync("profile.save", Small, Changed, 0, CancellationToken.None));
+        Assert.Equal(2, calls);
+        Assert.Single(_waits);
+    }
+
+    [Fact]
+    public async Task EnumerateNormalizesBackslashesPagesByTotalFilesAndDeduplicates()
+    {
+        _steam.Answer<CCloud_EnumerateUserFiles_Request>(request =>
+        {
+            var page = new CCloud_EnumerateUserFiles_Response { total_files = 3 };
+            if (request.start_index == 0)
+            {
+                page.files.Add(new CCloud_UserFile { filename = @"profile1\saves\progress.save", file_size = 10, timestamp = 100, file_sha = "aa" });
+                page.files.Add(new CCloud_UserFile { filename = "user://profile.save", file_size = 5, timestamp = 150, file_sha = "bb" });
+            }
+            else
+            {
+                page.files.Add(new CCloud_UserFile { filename = "profile1/saves/progress.save", file_size = 12, timestamp = 200, file_sha = "cc" });
+            }
+            return page;
+        });
+
+        var listed = await _cloud.EnumerateAsync();
+        Assert.Equal(2, listed.Count);
+        Assert.Equal("profile1/saves/progress.save", listed[0].Name);
+        Assert.Equal("cc", listed[0].Sha1Hex);
+        Assert.Equal("profile.save", listed[1].Name);
+        Assert.Equal("user://profile.save", listed[1].WireName);
+    }
+
+    [Fact]
+    public async Task DownloadRejectsEncryptedAndExplicitlyDeletedFilesWithClearErrors()
+    {
+        _steam.Answer<CCloud_ClientFileDownload_Request>(request => request.filename == "enc.save"
+            ? new CCloud_ClientFileDownload_Response { appid = SteamApp.Id, encrypted = true, file_size = 10, url_host = StorageHost, url_path = "/x", use_https = true }
+            : new CCloud_ClientFileDownload_Response { appid = SteamApp.Id, is_explicit_delete = true });
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => _cloud.DownloadAsync("enc.save", CancellationToken.None));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => _cloud.DownloadAsync("gone.save", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PolicyRefusalExceptionIncludesSafeDestinationWithoutSignedQuery()
+    {
+        _steam.Answer<CCloud_ClientBeginFileUpload_Request>(request =>
+        {
+            var response = new CCloud_ClientBeginFileUpload_Response();
+            var block = Block(4, 0, request.file_size);
+            block.url_host = "unexpected.example.test";
+            block.url_path = "/bucket/file?X-Amz-Signature=topsecret";
+            response.block_requests.Add(block);
+            return response;
+        });
+
+        var error = await Assert.ThrowsAsync<NetworkPolicyException>(() => _cloud.UploadAsync("profile.save", Small, Changed, 0, CancellationToken.None));
+        Assert.Equal("scheme=https host=unexpected.example.test port=443", error.Destination);
+        Assert.DoesNotContain("topsecret", error.Message);
+    }
+
+    private sealed class FuncTransport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
     }
 
     private static CCloud_ClientBeginFileUpload_Response Blocks(uint size)

@@ -32,11 +32,21 @@ public sealed class EntryScreenTests
 
         Assert.Equal(EntryKind.Home, screen.Kind);
         Assert.Equal("Play", screen.PrimaryAction);
-        Assert.Equal([EntryScreen.GameVersionRow, EntryScreen.CloudSavesRow, EntryScreen.AccountRow, EntryScreen.ModsRow], screen.Rows.Select(row => row.Label));
+        Assert.Equal([EntryScreen.GameVersionRow, EntryScreen.CloudSavesRow, EntryScreen.AccountRow, EntryScreen.ModsRow, EntryScreen.SettingsRow, EntryScreen.ToolsRow, EntryScreen.AboutRow],
+            screen.Rows.Select(row => row.Label));
         Assert.Equal("v0.111.0", screen.Rows[0].Value);
         Assert.Equal("player", screen.Rows[2].Value);
         Assert.True(screen.OfferGameVersion);
         Assert.False(screen.OfferSignInAgain);
+    }
+
+    [Fact]
+    public void OnlyALaunchWithCodeModsAsksAboutSteamMultiplayerAndItStartsOff()
+    {
+        Assert.Null(EntryScreen.For(WithGame with { ModsEnabled = true }).SteamMultiplayer);
+        Assert.False(EntryScreen.For(WithGame with { ModsEnabled = true, CodeModsOn = true }).SteamMultiplayer);
+        Assert.True(EntryScreen.For(WithGame with { ModsEnabled = true, CodeModsOn = true, SteamMultiplayer = true }).SteamMultiplayer);
+        Assert.Null(EntryScreen.For(WithGame with { CodeModsOn = true, NoGameReason = EntryScreen.NoGame }).SteamMultiplayer);
     }
 
     [Fact]
@@ -48,12 +58,25 @@ public sealed class EntryScreenTests
     }
 
     [Theory]
-    [InlineData(false, "Off, tap to turn on")]
-    [InlineData(true, "On, tap to turn off")]
-    public void HomeShowsTheActiveModsChoice(bool enabled, string value)
+    [InlineData(false, false, "Off")]
+    [InlineData(true, false, "On")]
+    [InlineData(true, true, "Changes apply after reopening")]
+    public void HomeShowsTheActiveModsChoice(bool enabled, bool pending, string value)
     {
-        var screen = EntryScreen.For(WithGame with { ModsEnabled = enabled });
+        var screen = EntryScreen.For(WithGame with { ModsEnabled = enabled, ModChangesPending = pending });
         Assert.Equal(value, screen.Rows.Single(row => row.Label == EntryScreen.ModsRow).Value);
+    }
+
+    [Fact]
+    public void HomeShowsAQueuedUnlockAllAndTheAppsVersion()
+    {
+        var screen = EntryScreen.For(WithGame);
+        Assert.Equal("", screen.Rows.Single(row => row.Label == EntryScreen.ToolsRow).Value);
+        Assert.Equal("", screen.Rows.Single(row => row.Label == EntryScreen.AboutRow).Value);
+
+        screen = EntryScreen.For(WithGame with { UnlockAllQueued = true, AppVersion = "1.2.0" });
+        Assert.Equal("Unlock all queued", screen.Rows.Single(row => row.Label == EntryScreen.ToolsRow).Value);
+        Assert.Equal("1.2.0", screen.Rows.Single(row => row.Label == EntryScreen.AboutRow).Value);
     }
 
     [Fact]

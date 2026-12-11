@@ -65,14 +65,92 @@ public static class PortraitCombatMath
 
     // #00F4FC playable highlight contour and #FF5252 unaffordable energy cost text.
     public static readonly (float R, float G, float B, float A) PlayableHighlightRgba = (0f, 244f / 255f, 252f / 255f, 0.98f);
-    public static readonly (float R, float G, float B, float A) UnplayableBodyModulateRgba =
-        (UnplayableBodyBrightness, UnplayableBodyBrightness, UnplayableBodyBrightness, 1f);
     public static readonly (float R, float G, float B, float A) UnaffordableCostRgba = (1f, 82f / 255f, 82f / 255f, 1f);
+
+    public static bool IsUncommittedCardHold(
+        bool inCardPlay,
+        bool hasDraggedHolder,
+        int draggedHolderIndex,
+        bool cardPlayQueuedForDeletion) =>
+        inCardPlay && hasDraggedHolder && draggedHolderIndex >= 0 && !cardPlayQueuedForDeletion;
 
     public static int EffectiveCardCount(int activeHoldersInHand, bool inUncommittedCardPlay) =>
         Math.Max(0, activeHoldersInHand) + (inUncommittedCardPlay ? 1 : 0);
 
     public static bool UsesTwoCardRows(int effectiveCardCount) => effectiveCardCount > 5;
+
+    /// <summary>
+    /// Whether the game overwrote a hand card's animation target since the last portrait pass, so its position, scale,
+    /// and rotation must be restored before applying the portrait slot target.
+    /// </summary>
+    public static bool WasHandCardRetargeted(
+        bool hasRecord,
+        ulong recordFrame,
+        ulong currentFrame,
+        float recordTargetX,
+        float recordTargetY,
+        float recordTargetScaleX,
+        float recordTargetAngle,
+        float currentTargetX,
+        float currentTargetY,
+        float currentTargetScaleX,
+        float currentTargetAngle,
+        float slotX,
+        float slotY,
+        bool legacySameSlotOnly = false)
+    {
+        if (!hasRecord)
+            return false;
+
+        if (legacySameSlotOnly)
+        {
+            float recDx = recordTargetX - slotX;
+            float recDy = recordTargetY - slotY;
+            float curDx = currentTargetX - slotX;
+            float curDy = currentTargetY - slotY;
+            return (recDx * recDx + recDy * recDy) <= 0.25f && (curDx * curDx + curDy * curDy) > 0.25f;
+        }
+
+        if (currentFrame < recordFrame || currentFrame - recordFrame > 1UL)
+            return false;
+
+        float dx = currentTargetX - recordTargetX;
+        float dy = currentTargetY - recordTargetY;
+        return (dx * dx + dy * dy) > 0.25f ||
+               MathF.Abs(currentTargetScaleX - recordTargetScaleX) > 0.002f ||
+               MathF.Abs(currentTargetAngle - recordTargetAngle) > 0.05f;
+    }
+
+    /// <summary>
+    /// Clamps a position that moved past <paramref name="targetX"/>/<paramref name="targetY"/> along the direction from
+    /// <paramref name="prevX"/>/<paramref name="prevY"/> (preventing single-frame overshoot when a slow frame pushes
+    /// linear lerp weight above 1).
+    /// </summary>
+    public static (float X, float Y) ClampOvershootTowardTarget(
+        float prevX,
+        float prevY,
+        float curX,
+        float curY,
+        float targetX,
+        float targetY)
+    {
+        float toTargetX = targetX - prevX;
+        float toTargetY = targetY - prevY;
+        if (toTargetX * toTargetX + toTargetY * toTargetY <= 0.25f)
+            return (curX, curY);
+
+        float pastX = curX - targetX;
+        float pastY = curY - targetY;
+        return pastX * toTargetX + pastY * toTargetY > 0f ? (targetX, targetY) : (curX, curY);
+    }
+
+    public static float ClampScalarOvershoot(float prev, float cur, float target, float epsilon)
+    {
+        float toTarget = target - prev;
+        if (MathF.Abs(toTarget) <= epsilon)
+            return cur;
+        return (cur - target) * toTarget > 0f ? target : cur;
+    }
 
     /// <summary>
     /// The slot of the card at <paramref name="indexInHand"/> while the card that was at <paramref name="heldIndex"/> is held

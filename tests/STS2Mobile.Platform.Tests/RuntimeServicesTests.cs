@@ -58,6 +58,32 @@ public class RuntimeServicesTests
     }
 
     [Fact]
+    public void TheProgressHookRunsOnceAndAFailedStartDropsIt()
+    {
+        int runs = 0;
+        RuntimeServices.ProgressLoaded();
+        RuntimeServices.WhenProgressLoaded(() => runs++);
+        RuntimeServices.ProgressLoaded();
+        RuntimeServices.ProgressLoaded();
+        Assert.Equal(1, runs);
+
+        RuntimeServices.WhenProgressLoaded(() => runs++);
+        RuntimeServices.Unbind();
+        RuntimeServices.ProgressLoaded();
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
+    public void ALaunchWithoutSteamMultiplayerBindsNoLobbiesButStillTheVoiceDevice()
+    {
+        RuntimeServices.BindAccount(76561198000000001, "owner-account");
+        RuntimeServices.BindLobbies(null);
+        Assert.Null(Multiplayer.Lobbies);
+        Assert.NotNull(Multiplayer.Voice);
+        RuntimeServices.Unbind();
+    }
+
+    [Fact]
     public void OtherPlayersInALobbyGetTheirSteamNames()
     {
         RuntimeServices.BindAccount(76561198000000001, "owner-account");

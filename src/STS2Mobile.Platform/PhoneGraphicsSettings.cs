@@ -16,19 +16,18 @@ public sealed record PhoneGraphicsSettings(
     bool CoolDownWhenHot,
     bool MsaaCleared,
     bool PortraitMode = false,
-    bool PortraitDefault = false)
+    bool PortraitDefault = false,
+    ScreenFit ScreenFit = ScreenFit.SafeArea)
 {
-    public bool FillScreen { get; init; }
-
     public const string FileName = "phone-graphics.json";
     private const int Format = 1;
 
     /// <summary>
-    /// A new install's choices, the Maximum preset in landscape: Low resolution, 30 fps when idle, cooling down when hot,
-    /// and Portrait Mode off. The first launch still draws at full resolution, since the file is
+    /// A new install's choices, the Maximum preset in landscape with Safe Area screen fit: Low resolution, 30 fps when idle,
+    /// cooling down when hot, and Portrait Mode off. The first launch still draws at full resolution, since the file is
     /// written once the game has started and the native code reads it before the next launch's engine starts.
     /// </summary>
-    public static readonly PhoneGraphicsSettings Default = new(RenderResolution.Low, true, true, false, false, false);
+    public static readonly PhoneGraphicsSettings Default = new(RenderResolution.Low, true, true, false, false, false, ScreenFit.SafeArea);
 
     /// <summary>True only when Portrait Mode is on and the player chose to enter portrait at game launch.</summary>
     public bool StartInPortrait => PortraitMode && PortraitDefault;
@@ -40,6 +39,42 @@ public sealed record PhoneGraphicsSettings(
     /// <summary>Sets whether the game launches directly into portrait while Portrait Mode is on.</summary>
     public PhoneGraphicsSettings WithPortraitDefault(bool enabled) =>
         PortraitMode ? this with { PortraitDefault = enabled } : this with { PortraitDefault = false };
+
+    /// <summary>
+    /// Normalizes persisted settings for a new game launch: landscape is locked initially unless both Portrait Mode
+    /// and Set Portrait as Default are enabled.
+    /// </summary>
+    public PhoneGraphicsSettings NormalizeForGameLaunch() =>
+        !StartInPortrait && PortraitMode ? WithPortraitMode(false) : this;
+
+    /// <summary>
+    /// Reloads <paramref name="path"/> when the game starts, normalizes non-default Portrait Mode back to landscape,
+    /// runs one-time MSAA clearing if not yet recorded, and persists back to disk only when the file is missing or changed.
+    /// </summary>
+    public static PhoneGraphicsSettings PrepareForGameStart(
+        string path,
+        Action clearMsaa,
+        Action<Exception>? onSaveError = null)
+    {
+        bool existed = File.Exists(path);
+        PhoneGraphicsSettings onDisk = Load(path);
+        PhoneGraphicsSettings effective = onDisk.NormalizeForGameLaunch();
+        if (!effective.MsaaCleared)
+        {
+            clearMsaa();
+            effective = effective with { MsaaCleared = true };
+        }
+        if (!existed || effective != onDisk)
+        {
+            try { effective.Save(path); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                if (onSaveError != null) onSaveError(error);
+                else throw;
+            }
+        }
+        return effective;
+    }
 
     /// <summary>Fraction of the screen's resolution drawn: 3x, 2.5x or 2x pixels per point on a 3x screen.</summary>
     public double ResolutionFactor => FactorOf(Resolution);
@@ -79,16 +114,19 @@ public sealed record PhoneGraphicsSettings(
         {
             if (!File.Exists(path) || JsonNode.Parse(File.ReadAllText(path)) is not JsonObject root) return Default;
             bool portraitMode = Flag(root, "portraitMode");
+            ScreenFit screenFit = Enum.TryParse(Text(root, "screenFit"), ignoreCase: true, out ScreenFit parsedFit) && Enum.IsDefined(parsedFit)
+                ? parsedFit
+                : !root.ContainsKey("screenFit") && Flag(root, "fillScreen")
+                    ? ScreenFit.FullScreen
+                    : ScreenFit.SafeArea;
             return new PhoneGraphicsSettings(
-                Enum.TryParse(Text(root, "resolution"), ignoreCase: true, out RenderResolution resolution) ? resolution : RenderResolution.Full,
+                Enum.TryParse(Text(root, "resolution"), ignoreCase: true, out RenderResolution resolution) && Enum.IsDefined(resolution) ? resolution : RenderResolution.Full,
                 Flag(root, "lowerIdleFrameRate"),
                 Flag(root, "coolDownWhenHot"),
                 Flag(root, "msaaCleared"),
                 portraitMode,
-                portraitMode && Flag(root, "portraitDefault"))
-            {
-                FillScreen = Flag(root, "fillScreen"),
-            };
+                portraitMode && Flag(root, "portraitDefault"),
+                screenFit);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
         {
@@ -111,9 +149,9 @@ public sealed record PhoneGraphicsSettings(
             writer.WriteBoolean("lowerIdleFrameRate", LowerIdleFrameRate);
             writer.WriteBoolean("coolDownWhenHot", CoolDownWhenHot);
             writer.WriteBoolean("msaaCleared", MsaaCleared);
-            writer.WriteBoolean("fillScreen", FillScreen);
             writer.WriteBoolean("portraitMode", PortraitMode);
             writer.WriteBoolean("portraitDefault", PortraitMode && PortraitDefault);
+            writer.WriteString("screenFit", ScreenFit == ScreenFit.FullScreen ? "fullscreen" : "safearea");
             writer.WriteEndObject();
         }
         File.Move(partial, path, overwrite: true);
@@ -121,7 +159,7 @@ public sealed record PhoneGraphicsSettings(
 
     /// <summary>A one-line summary for the log.</summary>
     public string Describe(double appliedFactor) => string.Create(CultureInfo.InvariantCulture,
-        $"{Preset.ToString().ToLowerInvariant()} resolution={Resolution.ToString().ToLowerInvariant()} applied={appliedFactor:0.###} idle30={LowerIdleFrameRate} cool={CoolDownWhenHot} portrait={PortraitMode} portraitDefault={PortraitMode && PortraitDefault}");
+        $"{Preset.ToString().ToLowerInvariant()} resolution={Resolution.ToString().ToLowerInvariant()} applied={appliedFactor:0.###} idle30={LowerIdleFrameRate} cool={CoolDownWhenHot} portrait={PortraitMode} portraitDefault={PortraitMode && PortraitDefault} screenFit={ScreenFit.ToString().ToLowerInvariant()}");
 
     private bool Matches(PhoneGraphicsSettings other) =>
         Resolution == other.Resolution && LowerIdleFrameRate == other.LowerIdleFrameRate && CoolDownWhenHot == other.CoolDownWhenHot;

@@ -51,7 +51,7 @@ public partial class Launcher
             _steamNow = null;
             failure = error.GetType().Name;
         }
-        _view.ShowVersion(VersionScreen.For(new VersionFacts(Installed, _steamNow, failure)));
+        _view.ShowVersion(VersionScreen.For(new VersionFacts(Installed, _steamNow, failure, LauncherTheme.DeviceNoun())));
     }
 
     /// <summary>Update and Switch replace the game with Steam's current build of a branch, as a download from the first screen does, then prepare it.</summary>

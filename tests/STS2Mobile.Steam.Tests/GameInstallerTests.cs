@@ -370,22 +370,22 @@ public sealed class GameInstallerTests : IDisposable
 /// <summary>A real manifest from Steam's cache on this Mac. Skipped where there is none.</summary>
 public sealed class CachedManifestFactAttribute : FactAttribute
 {
-    public CachedManifestFactAttribute(ulong manifest = 0)
+    public CachedManifestFactAttribute(ulong manifest)
     {
-        if (!File.Exists(InstalledManifest.PathOf(manifest == 0 ? GameProfile.Current.Steam!.Manifest : manifest))) Skip = "No such Steam manifest on this Mac.";
+        if (!File.Exists(InstalledManifest.PathOf(manifest))) Skip = "No such Steam manifest on this Mac.";
     }
 }
 
 /// <summary>
-/// The real manifest of the tested version, from Steam's cache on this Mac, with the real pack. Skipped where there is none, and where
-/// Steam has moved this Mac's install to another version (its <c>release_info.json</c> is not the profile's), as it does on every update.
+/// The real manifest of the installed tested version, from Steam's cache on this Mac, with the real pack. Skipped where the install is
+/// not a tested version (its <c>release_info.json</c> is no profile's, as after a Steam update) or its manifest is not cached.
 /// </summary>
 public sealed class InstalledManifestFactAttribute : FactAttribute
 {
     public InstalledManifestFactAttribute()
     {
-        if (!File.Exists(InstalledManifest.Path)) Skip = "No Steam manifest of the supported version on this Mac.";
-        else if (!InstalledManifest.IsVersion(GameProfile.Current.Steam!.ReleaseInfoSha256)) Skip = "Steam's install on this Mac is another version than the profile's.";
+        if (InstalledManifest.Profile == null) Skip = "No install of a tested version on this Mac.";
+        else if (!File.Exists(InstalledManifest.Path)) Skip = "No Steam manifest of the installed version on this Mac.";
     }
 }
 
@@ -401,7 +401,7 @@ public sealed class InstalledUntestedManifestFactAttribute : FactAttribute
 
 internal static class InstalledManifest
 {
-    /// <summary>A manifest of Steam's normal version (Stable) for a build this app is not tested with (build 23811903).</summary>
+    /// <summary>A manifest of an old Stable build this app is not tested with (build 23811903).</summary>
     public const ulong Stable = 8653035385353091849;
 
     /// <summary>The beta's v0.113.1 (build 26660232, 2026-11-15), which has no profile: the first update after v0.113.0.</summary>
@@ -409,16 +409,23 @@ internal static class InstalledManifest
     public const string Beta113_1ReleaseInfo = "6446ec25e4f2ee9fba348378b0a036710dec673c37b52d595c67f274c98b988a";
 
     /// <summary>Whether the installed game's <c>release_info.json</c> has this SHA-256.</summary>
-    public static bool IsVersion(string releaseInfoSha256)
-    {
-        string file = System.IO.Path.Combine(Game, "SlayTheSpire2.app/Contents/Resources", GameLayout.ReleaseInfo);
-        return File.Exists(file) && Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file))) == releaseInfoSha256;
-    }
+    public static bool IsVersion(string releaseInfoSha256) =>
+        File.Exists(ReleaseInfo) && Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(ReleaseInfo))) == releaseInfoSha256;
 
     private static readonly string Steam = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library/Application Support/Steam");
-    public static string Path => PathOf(GameProfile.Current.Steam!.Manifest);
+
+    /// <summary>The game Steam installed, or with <c>STS2_GAME_DATA</c> the folder that data folder is in, such as Steam's <c>download_depot</c> output.</summary>
+    public static readonly string Game = Environment.GetEnvironmentVariable("STS2_GAME_DATA") is { } data
+        ? System.IO.Path.GetFullPath(System.IO.Path.Combine(data, "../../../.."))
+        : System.IO.Path.Combine(Steam, "steamapps/common/Slay the Spire 2");
+
+    private static readonly string ReleaseInfo = System.IO.Path.Combine(Game, "SlayTheSpire2.app/Contents/Resources", GameLayout.ReleaseInfo);
+
+    /// <summary>The tested version in <see cref="Game"/>.</summary>
+    public static readonly GameProfile? Profile = File.Exists(ReleaseInfo) ? GameProfile.ForReleaseInfo(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(ReleaseInfo)))) : null;
+
+    public static string Path => PathOf(Profile!.Steam!.Manifest);
     public static string PathOf(ulong manifest) => System.IO.Path.Combine(Steam, "depotcache", $"{GameLayout.Depot}_{manifest}.manifest");
-    public static string Game => System.IO.Path.Combine(Steam, "steamapps/common/Slay the Spire 2");
 }
 
 public sealed class RealManifestTests : IDisposable
@@ -430,10 +437,11 @@ public sealed class RealManifestTests : IDisposable
     [InstalledManifestFact]
     public void TheProfilesFilesAreAllInTheManifestWithTheirInstalledSizes()
     {
+        var profile = InstalledManifest.Profile!;
         var manifest = DepotManifest.LoadFromFile(InstalledManifest.Path)!;
-        Assert.Equal(GameProfile.Current.Steam!.Manifest, manifest.ManifestGID);
+        Assert.Equal(profile.Steam!.Manifest, manifest.ManifestGID);
         var installer = new GameInstaller(_folder, GameProfile.Known, () => 0);
-        var plan = installer.Plan(GameProfile.Current, manifest);
+        var plan = installer.Plan(profile, manifest);
         Assert.Equal(8, plan.Count);
         Assert.All(plan, file => Assert.NotNull(file.Sha256));
         Assert.All(plan, file => Assert.NotNull(file.SteamSha1));
@@ -443,11 +451,11 @@ public sealed class RealManifestTests : IDisposable
             Assert.Equal(new FileInfo(installed).Length, (long)file.Source.TotalSize);
         }
         Assert.InRange(GameInstaller.DownloadBytes(plan), 1_100_000_000, 1_300_000_000);
-        // The estimate from the manifest covers what v0.113.0 needs at its fullest: Steam's files, the converted textures and the game's pack.
-        Assert.InRange(GameInstaller.PeakDiskBytes(null, plan), GameProfile.Current.Steam.PeakDiskBytes, 5_500_000_000);
+        // The estimate from the manifest covers what the version needs at its fullest: Steam's files, the converted textures and the game's pack.
+        Assert.InRange(GameInstaller.PeakDiskBytes(null, plan), profile.Steam.PeakDiskBytes, 5_500_000_000);
     }
 
-    /// <summary>Steam's normal version has no profile and no <c>Sentry.Godot.dll</c>: its plan is Steam's hashes alone, with that file left out.</summary>
+    /// <summary>An old Stable build has no profile and no <c>Sentry.Godot.dll</c>: its plan is Steam's hashes alone, with that file left out.</summary>
     [CachedManifestFact(InstalledManifest.Stable)]
     public void StablesPlanComesFromItsManifestByPath()
     {
@@ -467,7 +475,7 @@ public sealed class RealManifestTests : IDisposable
     {
         var manifest = DepotManifest.LoadFromFile(InstalledManifest.Path)!;
         var installer = new GameInstaller(_folder, GameProfile.Known, () => 0);
-        var plan = installer.Plan(GameProfile.Current, manifest);
+        var plan = installer.Plan(InstalledManifest.Profile, manifest);
         foreach (var file in plan)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file.Path)!);

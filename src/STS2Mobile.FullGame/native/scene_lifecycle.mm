@@ -43,6 +43,9 @@ static void STS2ForwardToAppDelegate(SEL selector) {
 	}
 }
 
+// native/mod_import.mm: queues a .zip from Open In or the Share Sheet for the mod importer.
+extern "C" void sts2_mod_import_receive(NSURL *url);
+
 @interface STS2SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(strong, nonatomic) UIWindow *window;
 @end
@@ -65,6 +68,16 @@ static void STS2ForwardToAppDelegate(SEL selector) {
 	[window makeKeyAndVisible];
 	self.window = window;
 	STS2SyncRenderScale(window);
+	// A .zip opened in the app while it was not running.
+	for (UIOpenURLContext *context in connectionOptions.URLContexts) {
+		sts2_mod_import_receive(context.URL);
+	}
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+	for (UIOpenURLContext *context in URLContexts) {
+		sts2_mod_import_receive(context.URL);
+	}
 }
 
 - (void)windowScene:(UIWindowScene *)windowScene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previousGeometry API_AVAILABLE(ios(26.0)) {

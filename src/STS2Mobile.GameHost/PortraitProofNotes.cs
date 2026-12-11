@@ -37,27 +37,51 @@ internal static partial class PortraitProof
         await NotesOrobasAsync(tree, game, player, results);
 
         // The hand at a fight's start and after a card is played: first with the earlier rule, then with the new one.
-        foreach (bool oldRule in new[] { true, false })
+        try
         {
-            HandStillness.ProofOldRule = oldRule;
-            string rule = oldRule ? "old" : "new";
-            Task<string> start = SampleHandAsync(tree, 150);
-            await EnterEncounterAsync(Sts2, tree, player, "NIBBITS_NORMAL", 42UL);
-            string atStart = await start;
-            DismissFtues(tree, Sts2);
-            await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
-            await SetPlayerEnergyAsync(Sts2, player, 9m);
-            await WaitFramesAsync(tree, 60);
-            Task<string> afterPlay = SampleHandAsync(tree, 110);
-            string played = await DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 0);
-            string afterPlayMotion = await afterPlay;
-            await TouchStepAsync(tree, $"notes-hand-{rule}", $"rule={rule} start[{atStart}] play[{afterPlayMotion}] {played}", results);
-            await RunConsoleCmdAsync(Sts2, "WinConsoleCmd", player, []);
-            await WaitFramesAsync(tree, 90);
-            Call(StaticProp(GameType(ScreensNs + "Overlays.NOverlayStack"), "Instance")!, "Clear");
-            await WaitFramesAsync(tree, 20);
+            foreach (bool oldRule in new[] { true, false })
+            {
+                HandStillness.ProofOldRule = oldRule;
+                string rule = oldRule ? "old" : "new";
+                Task<string> start = SampleHandAsync(tree, 150);
+                await EnterEncounterAsync(Sts2, tree, player, "NIBBITS_NORMAL", 42UL);
+                string atStart = await start;
+                DismissFtues(tree, Sts2);
+                await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
+                await SetPlayerEnergyAsync(Sts2, player, 9m);
+                await WaitFramesAsync(tree, 60);
+                Task<string> afterPlay = SampleHandAsync(tree, 110);
+                string played = await DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 0);
+                string afterPlayMotion = await afterPlay;
+
+                // Rendered FramePreDraw motion checks across 5-card non-targeted play, draw play, and 8-card back-row play.
+                await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
+                await SetPlayerEnergyAsync(Sts2, player, 9m);
+                await WaitFramesAsync(tree, 50);
+                (_, string defend5) = await MeasureCardPlayMotionAsync(tree, 1, () => DragNonTargetedCardAsync(tree, cardIndex: 1, fy: 0.4f));
+
+                await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "POMMEL_STRIKE", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
+                await SetPlayerEnergyAsync(Sts2, player, 9m);
+                await WaitFramesAsync(tree, 50);
+                (_, string pommel5) = await MeasureCardPlayMotionAsync(tree, 1, () => DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 1, fy: 0.4f));
+
+                await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD",
+                    "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
+                await SetPlayerEnergyAsync(Sts2, player, 9m);
+                await WaitFramesAsync(tree, 50);
+                (_, string defend8) = await MeasureCardPlayMotionAsync(tree, 0, () => DragNonTargetedCardAsync(tree, cardIndex: 0, fy: 0.12f));
+
+                await TouchStepAsync(tree, $"notes-hand-{rule}", $"rule={rule} start[{atStart}] play[{afterPlayMotion}] defend5[{defend5}] pommel5[{pommel5}] defend8[{defend8}] {played}", results);
+                await RunConsoleCmdAsync(Sts2, "WinConsoleCmd", player, []);
+                await WaitFramesAsync(tree, 90);
+                Call(StaticProp(GameType(ScreensNs + "Overlays.NOverlayStack"), "Instance")!, "Clear");
+                await WaitFramesAsync(tree, 20);
+            }
         }
-        HandStillness.ProofOldRule = false;
+        finally
+        {
+            HandStillness.ProofOldRule = false;
+        }
 
         foreach (string fight in NotesFights)
         {

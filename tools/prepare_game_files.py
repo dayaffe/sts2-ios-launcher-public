@@ -41,11 +41,11 @@ def tool_environment() -> dict:
     return dotnet_environment()
 
 
-def stage_assemblies(spec: dict, contents: Path, environment: dict) -> None:
+def stage_assemblies(profile: dict, contents: Path, environment: dict) -> None:
     game_dll = contents / "Resources/data_sts2_macos_arm64/sts2.dll"
     setup_ios.stage(
         "game-assemblies",
-        setup_ios.stage_fingerprint("game-assemblies") | {"game": spec["game"]["assembly_sha256"]},
+        setup_ios.stage_fingerprint("game-assemblies") | {"game": profile["assembly_sha256"]},
         [MANAGED],
         lambda: setup_ios.run(
             ["bash", "scripts/stage-game-assemblies.sh", str(MANAGED)],
@@ -137,13 +137,13 @@ def main() -> None:
     options = parser.parse_args()
     spec = json.loads(setup_ios.MANIFEST.read_text())
     contents = setup_ios.discover_game(options.game_path)
-    setup_ios.check_game(contents, spec["game"])
-    print(f"Steam v{spec['game']['version']} verified.", flush=True)
+    profile = setup_ios.check_game(contents, setup_ios.game_profiles(spec))
+    print(f"Steam v{profile['version']} verified.", flush=True)
     if options.check:
         return
     environment = tool_environment()
-    setup_ios.prepare_assets(spec, contents, environment)
-    stage_assemblies(spec, contents, environment)
+    setup_ios.prepare_assets(profile, contents, environment)
+    stage_assemblies(profile, contents, environment)
     setup_ios.run(["dotnet", "build", "src/STS2Mobile.GameHost", "-v:q"], "Build game host", environment)
     check_references(environment)
     write_files(contents)

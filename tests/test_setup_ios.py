@@ -46,11 +46,12 @@ class SetupTests(unittest.TestCase):
         contents = self.game(self.root / "Game")
         pack = contents / "Resources/Slay the Spire 2.pck"
         dll = contents / "Resources/data_sts2_macos_arm64/sts2.dll"
+        other = {"version": "other", "pack_sha256": "0" * 64, "assembly_sha256": setup.digest(dll)}
         spec = {"version": "test", "pack_sha256": setup.digest(pack), "assembly_sha256": setup.digest(dll)}
-        setup.check_game(contents, spec)
+        self.assertIs(setup.check_game(contents, [other, spec]), spec)
         pack.write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "Unsupported game input"):
-            setup.check_game(contents, spec)
+        with self.assertRaisesRegex(ValueError, "Unsupported game input.*vother or vtest"):
+            setup.check_game(contents, [other, spec])
         self.assertEqual(pack.read_bytes(), b"changed")
 
     def test_rejects_unsafe_archive_paths(self):

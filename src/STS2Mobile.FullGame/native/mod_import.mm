@@ -1,5 +1,5 @@
 // The Files picker behind the launcher's "Import from Files" button and the game's Mods screen
-// "Add mod from Files" button.
+// "Add mod from Files" button, and the .zip files iOS hands the app from Open In and the Share Sheet.
 //
 // The managed host (STS2Mobile.Platform/FilesPicker.cs, used by STS2Mobile.FullGame/Launcher.Mods.cs
 // and STS2Mobile.GameHost/ModImportFlow.cs) looks the sts2_mod_import_* functions up in the app by
@@ -51,7 +51,8 @@ static BOOL gPickerOpen = NO;
 
 static STS2ModImportPicker *gPickerDelegate = nil;
 
-static UIViewController *STS2TopViewController(void) {
+// Also used by native/file_share.mm.
+UIViewController *STS2TopViewController(void) {
 	for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
 		if (![scene isKindOfClass:UIWindowScene.class] || scene.activationState != UISceneActivationStateForegroundActive) {
 			continue;
@@ -94,9 +95,9 @@ extern "C" __attribute__((visibility("default"))) int sts2_mod_import_pick(void)
 }
 
 // kImportIdle while nothing has happened, kImportCancelled when the picker was closed without a file,
-// kImportPicked when a file was chosen: its path is written to buffer as UTF-8 with a terminating
-// zero. kImportFailed when the path does not fit; the choice is then dropped. A returned result is
-// cleared, so each choice is handed over once.
+// kImportPicked when a file was chosen or arrived from Open In: its path is written to buffer as UTF-8
+// with a terminating zero. kImportFailed when an incoming file could not be taken or the path does not
+// fit; the file is then dropped. A returned result is cleared, so each file is handed over once.
 extern "C" __attribute__((visibility("default"))) int sts2_mod_import_poll(char *buffer, int capacity) {
 	int state = gImportState;
 	if (state == kImportIdle) {
@@ -115,6 +116,34 @@ extern "C" __attribute__((visibility("default"))) int sts2_mod_import_poll(char 
 	}
 	memcpy(buffer, utf8, length + 1);
 	return kImportPicked;
+}
+
+// A .zip iOS hands the app from Open In or the Share Sheet, called by the scene delegate
+// (native/scene_lifecycle.mm). iOS has already copied it into the app's Documents/Inbox. It is moved
+// into the temporary folder, where the host deletes it after the import as it does the picker's copy,
+// and sts2_mod_import_poll hands it over as if it had been picked. One that arrives while another
+// waits replaces it.
+extern "C" void sts2_mod_import_receive(NSURL *url) {
+	if (!url.isFileURL) {
+		return;
+	}
+	NSString *name = [NSString stringWithFormat:@"incoming-%@.zip", NSUUID.UUID.UUIDString];
+	NSURL *target = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+	NSFileManager *files = NSFileManager.defaultManager;
+	NSError *error = nil;
+	BOOL scoped = [url startAccessingSecurityScopedResource];
+	BOOL taken = [files moveItemAtURL:url toURL:target error:&error] || [files copyItemAtURL:url toURL:target error:&error];
+	if (scoped) {
+		[url stopAccessingSecurityScopedResource];
+	}
+	if (!taken) {
+		NSLog(@"Incoming mod file not taken: %@", error.localizedDescription);
+		gImportPath = nil;
+		gImportState = kImportFailed;
+		return;
+	}
+	gImportPath = target.path;
+	gImportState = kImportPicked;
 }
 
 // Holding the functions here keeps the linker from removing them: nothing in the app calls them

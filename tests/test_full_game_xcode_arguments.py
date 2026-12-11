@@ -7,9 +7,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from prepare_full_game_xcode import (
+    FACE_ID_PURPOSE,
     MICROPHONE_PURPOSE,
     NATIVE_UNITS,
     SCENE_DELEGATE_CLASS,
+    accept_zip_documents,
     add_build_file,
     adopt_scene_lifecycle,
     allow_background_audio,
@@ -216,7 +218,11 @@ class InfoPropertyTests(unittest.TestCase):
             "UIRequiresFullScreen": True,
         }
         fill_purpose_strings(properties)
-        self.assertEqual(properties, {"UIRequiresFullScreen": True, "NSMicrophoneUsageDescription": MICROPHONE_PURPOSE})
+        self.assertEqual(properties, {
+            "UIRequiresFullScreen": True,
+            "NSMicrophoneUsageDescription": MICROPHONE_PURPOSE,
+            "NSFaceIDUsageDescription": FACE_ID_PURPOSE,
+        })
 
 
 class SceneLifecycleTests(unittest.TestCase):
@@ -250,6 +256,25 @@ class SceneLifecycleTests(unittest.TestCase):
         self.assertIn(f"@interface {SCENE_DELEGATE_CLASS} : UIResponder <UIWindowSceneDelegate>", source)
 
 
+class ZipDocumentTests(unittest.TestCase):
+    def test_zip_files_are_accepted_as_a_copy_without_becoming_the_default_app(self):
+        properties = {"LSSupportsOpeningDocumentsInPlace": False}
+        accept_zip_documents(properties)
+        [document] = properties["CFBundleDocumentTypes"]
+        self.assertEqual(document["LSItemContentTypes"], ["public.zip-archive"])
+        self.assertEqual(document["LSHandlerRank"], "Alternate")
+        self.assertIs(properties["LSSupportsOpeningDocumentsInPlace"], False)
+        again = dict(properties)
+        accept_zip_documents(again)
+        self.assertEqual(again, properties)
+
+    def test_other_document_types_or_opening_in_place_are_refused(self):
+        with self.assertRaises(ValueError):
+            accept_zip_documents({"CFBundleDocumentTypes": [{"LSItemContentTypes": ["public.data"]}]})
+        with self.assertRaises(ValueError):
+            accept_zip_documents({"LSSupportsOpeningDocumentsInPlace": True})
+
+
 class ModImportPickerTests(unittest.TestCase):
     def test_the_managed_host_looks_up_functions_the_native_unit_exports(self):
         root = Path(__file__).resolve().parents[1]
@@ -271,6 +296,33 @@ class BridgeBackgroundTests(unittest.TestCase):
             self.assertIn(f'extern "C" __attribute__((visibility("default"))) {result} {name}(', native)
             self.assertIn(f'NativeExports.Find("{name}")', managed)
             self.assertIn(f"(void *)&{name}", native)
+
+
+class FileShareTests(unittest.TestCase):
+    def test_the_managed_host_looks_up_the_function_the_native_unit_exports(self):
+        root = Path(__file__).resolve().parents[1]
+        native = (root / "src/STS2Mobile.FullGame/native/file_share.mm").read_text()
+        managed = (root / "src/STS2Mobile.Platform/ShareSheet.cs").read_text()
+        self.assertIn("file_share.mm", NATIVE_UNITS)
+        self.assertIn('extern "C" __attribute__((visibility("default"))) int sts2_share_file(', native)
+        self.assertIn('NativeExports.Find("sts2_share_file")', managed)
+        self.assertIn("(void *)&sts2_share_file", native)
+
+
+class AppearanceBridgeTests(unittest.TestCase):
+    def test_the_managed_host_looks_up_functions_the_native_unit_exports(self):
+        root = Path(__file__).resolve().parents[1]
+        native = (root / "src/STS2Mobile.FullGame/native/appearance.mm").read_text()
+        overlay = (root / "src/STS2Mobile.FullGame/native/setup_overlay.mm").read_text()
+        managed = (root / "src/STS2Mobile.Platform/DeviceAppearance.cs").read_text()
+        self.assertIn("appearance.mm", NATIVE_UNITS)
+        for name in ("sts2_appearance_system_is_dark", "sts2_appearance_set_override"):
+            self.assertIn(name, native)
+            self.assertIn(f'NativeExports.Find("{name}")', managed)
+            self.assertIn(f"(void *)&{name}", native)
+        self.assertIn("sts2_appearance_override", native)
+        self.assertIn("(void *)&sts2_appearance_override", native)
+        self.assertIn("sts2_appearance_override", overlay)
 
 
 class StripTests(unittest.TestCase):

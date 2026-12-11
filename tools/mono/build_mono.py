@@ -128,10 +128,7 @@ def signing_arguments(unsigned: bool) -> list[str]:
             "CODE_SIGNING_REQUIRED=NO",
             "DEVELOPMENT_TEAM=",
         ]
-    device = ROOT / ".local/device.json"
-    if not device.is_file():
-        raise ValueError("Signing needs .local/device.json with team and dev_bundle_id. To skip signing, pass --unsigned.")
-    values = json.loads(device.read_text())
+    values = device_values("dev_bundle_id")
     # With the iPhone named, Xcode registers it with the team: a free Apple ID's team gets no profile without one. When it is not
     # connected, xcodebuild finds no such destination; the team's profile is already in place by then, so build for any iPhone.
     udid = values.get("device_udid")
@@ -166,6 +163,16 @@ def device_available(udid: str) -> bool:
         if device.get("hardwareProperties", {}).get("udid") == udid:
             return device.get("connectionProperties", {}).get("tunnelState") != "unavailable"
     return False
+
+
+def device_values(bundle_key: str) -> dict:
+    device = ROOT / ".local/device.json"
+    if not device.is_file():
+        raise ValueError(f"Signing needs .local/device.json with team and {bundle_key}. To skip signing, pass --unsigned.")
+    values = json.loads(device.read_text())
+    if not values.get("team") or not values.get(bundle_key):
+        raise ValueError(f".local/device.json needs team and {bundle_key}.")
+    return values
 
 
 def version_settings(env: dict | None = None) -> list[str]:
@@ -321,9 +328,11 @@ def edit_file(path: Path, edit) -> None:
 
 
 def relink() -> Path:
-    """Replay the library builder's link with the startup mode, alignment and extra C files (workarounds 6, 8, 9)."""
+    """Replay the library builder's link with the startup mode, alignment, extra C files (workarounds 6, 8, 9), hot reload and
+    .NET's name lookup and connects going through network_check.c."""
     step("Relinking (about 20 seconds)")
     link, directory, name_id = library.parse_link_commands(PUBLISH_LOG.read_text(errors="replace"))
+    link = library.link_hot_reload(link)
     declared = subprocess.run(
         [str(check_mono_build.TOOL), "list-pinvokes", *map(str, sorted(PUBLISH.glob("*.dll")))],
         env=environment(),
@@ -345,10 +354,16 @@ def relink() -> Path:
         raise ValueError(f"No embedded assemblies in {directory}.")
     for resource in resources:
         edit_file(resource, lambda text, name=resource.name: library.align_bundled_resource(text, name))
-    sources = [HERE / "invoke_class_init.c", table, HERE / "game_assembly_hook.c", build_texture_encoder.IOS_ARCHIVE]
+    sources = [HERE / "invoke_class_init.c", HERE / "hot_reload_generation.c", HERE / "updatable_assembly.c", HERE / "access_checks.c", table,
+               HERE / "game_assembly_hook.c", HERE / "network_check.c", build_texture_encoder.IOS_ARCHIVE]
     log = LOGS / f"{LOG_PREFIX}-relink.log"
     log.unlink(missing_ok=True)
     split = library.split_link(library.add_link_sources(link, sources))
+    wrapped = [directory / split.arguments[index] for index in split.sources if Path(split.arguments[index]).name in library.NETWORK_CALLS]
+    if sorted(path.name for path in wrapped) != sorted(library.NETWORK_CALLS):
+        raise ValueError(f"The link does not compile each of {', '.join(library.NETWORK_CALLS)} once.")
+    for source in wrapped:
+        edit_file(source, lambda text, name=source.name: library.wrap_network_calls(text, name))
     objects = compile_sources(split, directory, log)
     run(split.object_link(objects), "relink", cwd=directory, log=log)
     run(shlex.split(name_id), "relink", cwd=directory, log=log)
@@ -383,15 +398,22 @@ def compile_sources(split: library.SplitLink, directory: Path, log: Path) -> dic
 
 
 def patch_library(linked: Path) -> None:
-    """Workarounds 4 and 6."""
+    """Workarounds 4 and 6, every thread seeing hot reload updates, reflection objects outliving them, assemblies from the data
+    folder taking updates, and IgnoresAccessChecksTo covering protected members."""
     step("Patching the library")
     if sha256_file(PUBLISH / "libmonosgen-2.0.a") != PINS["libmonosgen_sha256"]:
         raise ValueError("Unexpected libmonosgen-2.0.a; the binary patches were written for another Mono build.")
+    if sha256_file(PUBLISH / library.HOT_RELOAD_COMPONENT) != PINS["hot_reload_component_sha256"]:
+        raise ValueError(f"Unexpected {library.HOT_RELOAD_COMPONENT}; the binary patches were written for another Mono build.")
     data = bytearray(linked.read_bytes())
     library.check_code_at_file_offsets(data)
     symbols = library.Symbols(subprocess.run(["nm", str(linked)], capture_output=True, text=True, check=True).stdout)
     library.patch_key_from_id(data, symbols)
     library.patch_class_init(data, symbols)
+    library.patch_hot_reload_generation(data, symbols)
+    library.patch_updatable_assembly(data, symbols)
+    library.patch_access_checks(data, symbols)
+    library.patch_reflection_generation(data, symbols)
     PATCHED_LIBRARY.write_bytes(data)
     PATCHED_LIBRARY.chmod(0o755)
 

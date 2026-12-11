@@ -21,6 +21,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import mono_library as library  # noqa: E402
 import patch_fmod_file_thread  # noqa: E402
+import pinvoke_table  # noqa: E402
 from hashing import sha256_file  # noqa: E402
 
 OUT = ROOT / "analysis/full-game-mono"
@@ -29,10 +30,10 @@ UNSTRIPPED = OUT / "STS2Mobile.FullGame"
 AOT_OUTPUT = OUT / "tree/src/STS2Mobile.FullGame/.godot/mono/temp/obj/ExportRelease/ios-arm64/mobile"
 TOOL = HERE / "MonoBuildTool/bin/Debug/net10.0/MonoBuildTool"
 PINS = json.loads((ROOT / "tools/dependencies.json").read_text())["mono"]
-# The app's assemblies that use the game. Their references resolve only once the game is there, so they must not be AOT
-# compiled.
-INTERPRETED = ("STS2Mobile_GameHost", "STS2Mobile_GameAdapters")
-INTERPRETED_FILES = ("STS2Mobile.GameHost.dll", "STS2Mobile.GameAdapters.dll")
+# What must not be AOT compiled: the app's assemblies that use the game, whose references resolve only once the game is
+# there, and Harmony, whose code generation is proven only under the interpreter.
+INTERPRETED = ("STS2Mobile_GameHost", "STS2Mobile_GameAdapters", "0Harmony")
+INTERPRETED_FILES = ("STS2Mobile.GameHost.dll", "STS2Mobile.GameAdapters.dll", "0Harmony.dll")
 # What patches the game on the phone, before the game exists: nothing in these refers to it, and interpreting them is slow.
 PATCHER_MODULES = ("STS2Mobile_GamePatcher", "STS2Mobile_GamePack", "Mono_Cecil")
 AOT_MODULE = "_mono_aot_module_{}_info"
@@ -76,7 +77,7 @@ REMOVED_ASSEMBLIES = (
     "System.Runtime.InteropServices.JavaScript",
 )
 # What the app's assemblies may refer to that is not in the publish: the game's files arrive at run time.
-GAME_ASSEMBLIES = ("sts2", "SmartFormat", "SmartFormat.ZString", "Steamworks.NET", "0Harmony", "Sentry", "Sentry.Godot")
+GAME_ASSEMBLIES = ("sts2", "SmartFormat", "SmartFormat.ZString", "Steamworks.NET", "Sentry", "Sentry.Godot")
 GAME_FILES = ROOT / "analysis/game-files"
 # A stripped library has its exports and the system calls it imports, and no more.
 MOST_SYMBOLS_WHEN_STRIPPED = 5000
@@ -228,6 +229,59 @@ def game_assembly_hook(facts: Facts) -> list[str]:
     return report(None if start in library.init_functions(facts.data) else "the assembly hook is not installed when the library loads")
 
 
+def hot_reload(facts: Facts) -> list[str]:
+    stubs = [name for name in facts.symbols.code if name.startswith("_hot_reload_stub_")]
+    unpatched = [function for function in library.HOT_RELOAD_GENERATION_SITES
+                 if library.functions_called(facts.data, facts.symbols, function).count(library.HOT_RELOAD_GENERATION_SHIM) != 1]
+    checks_left = []
+    for function, offsets in library.UPDATABLE_SITES.items():
+        called = library.functions_called(facts.data, facts.symbols, function)
+        if library.UPDATABLE_CHECK in called or called.count(library.UPDATABLE_SHIM) != len(offsets):
+            checks_left.append(function)
+    return report(
+        None if "_hot_reload_apply_changes" in facts.symbols.code else "the hot reload component is not linked",
+        f"the hot reload stub is linked ({stubs[0]})" if stubs else None,
+        None if sha256_file(PUBLISH / library.HOT_RELOAD_COMPONENT) == PINS["hot_reload_component_sha256"]
+        else f"{library.HOT_RELOAD_COMPONENT} is not the pinned one",
+        f"thread generation reads not moved to the shim in {', '.join(unpatched)}" if unpatched else None,
+        None if struct.unpack_from("<2I", facts.data, facts.symbols.function(library.REFLECTION_GENERATION)[0]) == library.RETURN_ZERO
+        else "reflection objects are dropped at each hot reload update",
+        f"assemblies from the data folder cannot take updates in {', '.join(checks_left)}" if checks_left else None,
+    )
+
+
+def access_checks(facts: Facts) -> list[str]:
+    left = []
+    for check, shim, sites in ((library.METHOD_ACCESS_CHECK, library.METHOD_ACCESS_SHIM, library.METHOD_ACCESS_SITES),
+                               (library.FIELD_ACCESS_CHECK, library.FIELD_ACCESS_SHIM, library.FIELD_ACCESS_SITES)):
+        for function, offsets in sites.items():
+            called = library.functions_called(facts.data, facts.symbols, function)
+            if check in called or called.count(shim) != len(offsets):
+                left.append(function)
+    return report(f"Mono's own access check left in {', '.join(left)}" if left else None)
+
+
+def network_check(facts: Facts) -> list[str]:
+    """.NET's AOT stubs and the override table reach the four network functions only through network_check.c's wrappers."""
+    stubs = [name for name in facts.symbols.code if name.startswith("wrapper_managed_to_native_Interop_Sys_")]
+    called = {stub: library.functions_called(facts.data, facts.symbols, stub) for stub in stubs}
+    table = (OUT / "pinvoke-table.c").read_text()
+    problems = []
+    for function, wrapper in pinvoke_table.NETWORK_WRAPPERS.items():
+        direct = [stub for stub, names in called.items() if f"_{function}" in names]
+        if direct:
+            problems.append(f"{direct[0]} calls {function} directly")
+        if not any(f"_{wrapper}" in names for names in called.values()):
+            problems.append(f"no AOT stub calls {wrapper}")
+        if f"_{function}" not in library.functions_called(facts.data, facts.symbols, f"_{wrapper}"):
+            problems.append(f"{wrapper} does not call {function}")
+        if f'"libSystem.Native", "{function}", (void *){wrapper} }}' not in table:
+            problems.append(f"the override table does not send {function} to {wrapper}")
+    if f'"{pinvoke_table.NETWORK_LIBRARY}", "{pinvoke_table.NETWORK_INSTALL}", (void *){pinvoke_table.NETWORK_INSTALL} }}' not in table:
+        problems.append(f"the override table lacks {pinvoke_table.NETWORK_INSTALL}, so the app cannot install its check")
+    return problems
+
+
 def texture_encoder(facts: Facts) -> list[str]:
     """In the library, reached through the override table, with none of astc-encoder's symbols for the engine's copy to meet."""
     facts.symbols.function("_sts2_texture_encoder_convert")  # raises if it is not there
@@ -252,7 +306,7 @@ VOICE_FUNCTIONS = (
 
 
 def voice_audio(facts: Facts) -> list[str]:
-    """Check voice exports and the microphone usage description."""
+    """The app exports every voice function, and says what the microphone is for for imported mods."""
     exported = set(run(["nm", "-g", "-U", "-j", str(facts.app / "FullGame")]).split())
     with (facts.app / "Info.plist").open("rb") as handle:
         purpose = plistlib.load(handle).get("NSMicrophoneUsageDescription")
@@ -265,6 +319,9 @@ def voice_audio(facts: Facts) -> list[str]:
 WATCH_FUNCTIONS = (
     "sts2_gpu_errors", "sts2_gpu_picture_stopped", "sts2_gestures_state", "sts2_overlay_shown",
     "sts2_orientation_set", "sts2_defer_edges_set", "sts2_screen_side_inset", "sts2_screen_top_inset",
+    "sts2_safe_area_state",
+    "sts2_haptic_impact", "sts2_haptic_notify",
+    "sts2_appearance_system_is_dark", "sts2_appearance_set_override", "sts2_appearance_override",
 )
 
 
@@ -328,6 +385,9 @@ CHECKS = [
     ("startup mode and full+interp", startup_mode),
     ("pinned runtime, app contents", runtime_and_app),
     ("game assembly hook installed at load", game_assembly_hook),
+    ("hot reload component linked, every thread sees updates, reflection objects kept, mods updatable", hot_reload),
+    ("IgnoresAccessChecksTo covers protected members", access_checks),
+    (".NET's name lookup and connects go through the network check", network_check),
     ("texture encoder linked, its internals hidden", texture_encoder),
     ("voice audio exported, microphone purpose set", voice_audio),
     ("FMOD file thread leaves the file's reference count alone", fmod_file_thread),

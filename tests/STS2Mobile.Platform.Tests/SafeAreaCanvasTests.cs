@@ -52,6 +52,7 @@ public class SafeAreaCanvasTests
     {
         Assert.Equal(0, SafeAreaCanvas.SideInset());
         Assert.Equal(0, SafeAreaCanvas.TopInset());
+        Assert.Null(SafeAreaCanvas.DebugState());
         Assert.False(SafeAreaCanvas.IsPortrait);
         Assert.Equal(SafeAreaCanvas.Expand, SafeAreaCanvas.Layout(2532, 1170, out int w, out int h));
         Assert.Equal((1680, 1080), (w, h));
@@ -74,19 +75,19 @@ public class SafeAreaCanvasTests
     {
         try
         {
-            SafeAreaCanvas.FillScreen = true;
+            SafeAreaCanvas.SetScreenFit(ScreenFit.FullScreen);
             SafeAreaCanvas.SetPortrait(true);
             Assert.Equal(SafeAreaCanvas.Expand, SafeAreaCanvas.Layout(1179, 2556, out int pw, out int ph));
             Assert.Equal((1080, 2341), (pw, ph));
 
             SafeAreaCanvas.SetPortrait(false);
-            Assert.True(SafeAreaCanvas.FillScreen);
+            Assert.Equal(ScreenFit.FullScreen, SafeAreaCanvas.ScreenFit);
             Assert.Equal(SafeAreaCanvas.Expand, SafeAreaCanvas.Layout(2556, 1179, out int lw, out int lh));
             Assert.Equal((1680, 1080), (lw, lh));
         }
         finally
         {
-            SafeAreaCanvas.FillScreen = false;
+            SafeAreaCanvas.SetScreenFit(ScreenFit.SafeArea);
             SafeAreaCanvas.SetPortrait(false);
         }
     }
@@ -109,6 +110,41 @@ public class SafeAreaCanvasTests
         finally
         {
             SafeAreaCanvas.SetPortrait(false);
+        }
+    }
+
+    [Theory]
+    // iPhone 11 Pro (notch) and iPhone 15 Pro / 18 Pro (Dynamic Island) in landscape.
+    [InlineData(812, 375, 44, 3)]
+    [InlineData(852, 393, 59, 3)]
+    [InlineData(956, 440, 62, 3)]
+    public void FullScreenIgnoresSideInsetsWhileSafeAreaLetterboxes(int pointsWide, int pointsHigh, int inset, int scale)
+    {
+        int width = pointsWide * scale, height = pointsHigh * scale;
+        double sideInset = (double)inset / pointsWide;
+
+        Assert.Equal(SafeAreaCanvas.Keep, SafeAreaCanvas.Choose(width, height, sideInset, ScreenFit.SafeArea, out int safeW, out int safeH));
+        Assert.Equal(1080, safeH);
+        Assert.InRange(safeW, 1920, 2580);
+
+        Assert.Equal(SafeAreaCanvas.Expand, SafeAreaCanvas.Choose(width, height, sideInset, ScreenFit.FullScreen, out int fullW, out int fullH));
+        Assert.Equal((1680, 1080), (fullW, fullH));
+    }
+
+    [Fact]
+    public void SetScreenFitTracksCurrentModeAndDefaultsToSafeArea()
+    {
+        try
+        {
+            Assert.Equal(ScreenFit.SafeArea, SafeAreaCanvas.ScreenFit);
+            SafeAreaCanvas.SetScreenFit(ScreenFit.FullScreen);
+            Assert.Equal(ScreenFit.FullScreen, SafeAreaCanvas.ScreenFit);
+            SafeAreaCanvas.SetScreenFit((ScreenFit)99);
+            Assert.Equal(ScreenFit.SafeArea, SafeAreaCanvas.ScreenFit);
+        }
+        finally
+        {
+            SafeAreaCanvas.SetScreenFit(ScreenFit.SafeArea);
         }
     }
 }

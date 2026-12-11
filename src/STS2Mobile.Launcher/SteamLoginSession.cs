@@ -9,13 +9,14 @@ namespace STS2Mobile.Launcher;
 /// <summary>
 /// Steam sign-in and ownership verification for the launcher. Only the account name and a refresh token
 /// are stored, in protected storage, and, once Steam has confirmed the account owns the game, its Steam
-/// ID and Steam name. A password is handed straight to SteamKit, which encrypts it for Steam; it is never
-/// stored or logged here.
+/// ID and Steam name. The token is read only when something connects to Steam. A password is handed
+/// straight to SteamKit, which encrypts it for Steam; it is never stored or logged here.
 /// </summary>
 public sealed class SteamLoginSession : IDisposable
 {
     private const string DeviceName = "STS2 Mobile";
     private const int ConnectAttempts = 3;
+    private const string UnnamedPlayer = "Player";
     private static readonly TimeSpan RevokeTimeout = TimeSpan.FromSeconds(30);
     private readonly SteamCredentialStore _credentials;
     private readonly ILogger _logger;
@@ -25,25 +26,64 @@ public sealed class SteamLoginSession : IDisposable
     /// <summary>Steam is about to be asked whether the account owns the game. May be raised on any thread.</summary>
     public event Action? VerifyingOwnership;
 
-    public SteamLoginSession(string dataDirectory, ISecureStorage secure, ILogger logger) : this(dataDirectory, secure, logger, null) { }
+    public SteamLoginSession(string dataDirectory, ISecureStorage secure, ITokenVault vault, ILogger logger) : this(dataDirectory, secure, vault, logger, null) { }
 
     /// <param name="revoke">Asks Steam to revoke a refresh token, given the account name and the token. Tests stand in for Steam here.</param>
-    internal SteamLoginSession(string dataDirectory, ISecureStorage secure, ILogger logger, Func<string, string, CancellationToken, Task>? revoke)
+    internal SteamLoginSession(string dataDirectory, ISecureStorage secure, ITokenVault vault, ILogger logger, Func<string, string, CancellationToken, Task>? revoke)
     {
         _logger = logger;
         _revoke = revoke ?? RevokeWithSteamAsync;
         Directory.CreateDirectory(dataDirectory);
-        _credentials = new SteamCredentialStore(dataDirectory, secure, logger);
+        _credentials = new SteamCredentialStore(dataDirectory, secure, vault, logger);
         _credentials.Load();
     }
 
     /// <summary>
     /// The connection on the stored sign-in. Made here without connecting when nothing has connected yet in this launch (a Play that
-    /// needed no Steam): it connects when first used, for example by a lobby.
+    /// needed no Steam): it reads the token and connects when first used, for example by a lobby.
     /// </summary>
     public SteamConnection Connection => _connection ??= _credentials.HasCredentials
-        ? new SteamConnection(_credentials.AccountName!, _credentials.RefreshToken!, _logger)
+        ? new SteamConnection(_credentials.AccountName!, ReadRefreshToken, _logger)
         : throw new InvalidOperationException("Not signed in.");
+
+    /// <summary>Blocks while the player answers a Face ID or passcode prompt, so it runs off the UI thread.</summary>
+    private string ReadRefreshToken() => _credentials.ReadRefreshToken()
+        ?? throw new SteamTokenUnavailableException();
+
+    /// <summary>Before the game starts: closes this launch's connection and forgets its copy of the refresh token.</summary>
+    public void ReleaseRefreshToken()
+    {
+        Dispose();
+        _credentials.DropRefreshToken();
+    }
+
+    /// <summary>
+    /// Before the game starts with Steam lobbies: releases the token as <see cref="ReleaseRefreshToken"/> does and makes the game's
+    /// connection, unconnected. It reads the token from its file when a lobby first needs Steam, and the store keeps no copy of it.
+    /// </summary>
+    /// <param name="signInOnce">The connection drops the token too when its first sign-in ends and never reads it again, so once it
+    /// is lost Steam is unavailable until a new connection is made.</param>
+    public SteamConnection ConnectionForGame(bool signInOnce)
+    {
+        ReleaseRefreshToken();
+        return _connection = new SteamConnection(AccountName, OpenRefreshToken, _logger, signInOnce);
+    }
+
+    private string OpenRefreshToken() => _credentials.OpenRefreshToken() ?? throw new SteamTokenUnavailableException();
+
+    /// <summary>The player wants Face ID, Touch ID or the passcode asked for before Steam is used. On unless they turned it off.</summary>
+    public bool LockToken => _credentials.LockToken;
+
+    /// <summary>The stored token does ask before it is read; false where the device has no passcode.</summary>
+    public bool TokenLocked => _credentials.TokenLocked;
+
+    /// <summary>Stores the token again, locked or not. Reading it first may ask the player to unlock it. False when it could not be done.</summary>
+    public Task<bool> SetTokenLockAsync(bool lockToken, CancellationToken cancellationToken) =>
+        Task.Run(() => _credentials.SetTokenLock(lockToken), cancellationToken);
+
+    /// <summary>Silently tries to lock a token that the player wants locked but was stored unlocked (for example before a passcode was set).</summary>
+    public Task<bool> TryRelockTokenAsync(CancellationToken cancellationToken) =>
+        Task.Run(_credentials.TryRelockToken, cancellationToken);
 
     /// <summary>The account's Steam ID: the one kept when Steam confirmed the sign-in owns the game, so no connection is needed.</summary>
     public ulong SteamId => _credentials.SteamId ?? LiveSteamId ?? throw new InvalidOperationException("No authenticated Steam ID.");
@@ -54,9 +94,9 @@ public sealed class SteamLoginSession : IDisposable
 
     /// <summary>
     /// The name the game shows for the local player: the account's Steam name, as other players see it, from this launch's connection
-    /// or as stored at the last one, or the sign-in's account name if Steam has never sent it.
+    /// or as stored at the last one, or a placeholder if Steam has never sent it. Never the account name, which is half of the sign-in.
     /// </summary>
-    public string PlayerName => _connection?.PersonaName ?? _credentials.PersonaName ?? AccountName;
+    public string PlayerName => _connection?.PersonaName ?? _credentials.PersonaName ?? UnnamedPlayer;
 
     public bool HasStoredCredentials => _credentials.HasCredentials;
 
@@ -162,12 +202,15 @@ public sealed class SteamLoginSession : IDisposable
     public async Task ConnectAndVerifyAsync(CancellationToken cancellationToken)
     {
         if (!_credentials.HasCredentials) throw new InvalidOperationException("Steam sign-in required.");
+        // Reuse an already-connected verified session in the same launch so back-to-back Cloud/Workshop actions
+        // do not drop the socket or re-prompt for Face ID.
+        if (_connection is { IsConnected: true } && _credentials.OwnershipConfirmed) return;
         VerifyingOwnership?.Invoke();
         bool owns;
         for (int attempt = 1; ; attempt++)
         {
             _connection?.Dispose();
-            _connection = new SteamConnection(_credentials.AccountName!, _credentials.RefreshToken!, _logger);
+            _connection = new SteamConnection(_credentials.AccountName!, ReadRefreshToken, _logger);
             try
             {
                 // The connection's first sign-in blocks its caller; keep it off the UI thread.
@@ -216,7 +259,8 @@ public sealed class SteamLoginSession : IDisposable
             {
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 wait.CancelAfter(RevokeTimeout);
-                await _revoke(_credentials.AccountName!, _credentials.RefreshToken!, wait.Token).ConfigureAwait(false);
+                string token = await Task.Run(ReadRefreshToken, wait.Token).ConfigureAwait(false);
+                await _revoke(_credentials.AccountName!, token, wait.Token).ConfigureAwait(false);
                 revoked = true;
             }
             catch (Exception error)

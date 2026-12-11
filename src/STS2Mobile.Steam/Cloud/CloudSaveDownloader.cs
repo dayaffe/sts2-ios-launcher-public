@@ -17,8 +17,8 @@ public sealed class CloudSaveDownloader
     private readonly Func<string, CancellationToken, Task<byte[]>> _download;
 
     public CloudSaveDownloader(CloudClient cloud)
-        : this(cancellationToken => cloud.EnumerateAsync().WaitAsync(cancellationToken),
-               (name, cancellationToken) => cloud.DownloadAsync(name).WaitAsync(cancellationToken))
+        : this(cancellationToken => cloud.EnumerateAsync(cancellationToken),
+               (name, cancellationToken) => cloud.DownloadAsync(name, cancellationToken))
     { }
 
     // Internal injection allows tests to run without contacting Steam.
@@ -47,10 +47,11 @@ public sealed class CloudSaveDownloader
                 // A slot freed by a failing download can reach a waiter before its cancellation does;
                 // without this check every remaining file would still be requested from Steam.
                 failed.Token.ThrowIfCancellationRequested();
-                byte[] content = await _download(file.Name, failed.Token).ConfigureAwait(false);
+                byte[] content = await _download(file.WireName, failed.Token).ConfigureAwait(false);
                 string sha1 = Convert.ToHexStringLower(SHA1.HashData(content));
-                if (content.LongLength != file.Size || !sha1.Equals(file.Sha1Hex, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("A downloaded cloud file does not match what Steam Cloud lists for it.");
+                bool emptyHashOk = file.Size == 0 && content.Length == 0 && string.IsNullOrEmpty(file.Sha1Hex);
+                if (content.LongLength != file.Size || (!emptyHashOk && !sha1.Equals(file.Sha1Hex, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException($"Downloaded cloud file '{file.Name}' does not match what Steam Cloud lists for it.");
                 results[index] = new DownloadedCloudFile(file.Name, content, sha1, file.Timestamp);
             }
             catch

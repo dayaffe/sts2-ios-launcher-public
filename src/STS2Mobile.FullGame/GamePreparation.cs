@@ -80,7 +80,8 @@ internal static class GamePreparation
             if (imported.Status != ModImportStatus.Installed)
                 return new PreparationResult(PreparationStatus.Refused, imported.Message);
         }
-        var assembly = Measured("assembly", GameAssemblyPreparation.ForApp(folder, includeImportedMods: ModLaunchSettings.Enabled, missingOnPurpose: MissingReferenceOnPurpose).Run);
+        var assembly = Measured("assembly", GameAssemblyPreparation.ForApp(folder, includeImportedMods: ModLaunchSettings.Enabled, missingOnPurpose: MissingReferenceOnPurpose,
+            selection: ModSelectionSettings.Read(ProjectSettings.GlobalizePath("user://launcher"))).Run);
         if (assembly.Status is PreparationStatus.NoGame or PreparationStatus.Refused) return assembly;
         LogPatches(assembly);
         if (assembly.Patches is { } patches) InstalledBuild.RecordPreparation(folder, assembly.Tested, patches);

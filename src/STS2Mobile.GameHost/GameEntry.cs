@@ -34,13 +34,18 @@ public sealed partial class GameEntry : Node, IGameEntry
     /// <inheritdoc />
     public async Task StartAsync()
     {
+        System.Net.Http.HttpClient.DefaultProxy = new GameNetworkProxy(ModStartWatch.ConnectionRefused);
+        NetworkNameCheck.Refused += ModStartWatch.HostRefused;
+        SteamCallWatch.ModCall += ModStartWatch.SteamCallMade;
         PrepareMods();
+        UnlockAllApplier.Bind(ProjectSettings.GlobalizePath("user://launcher"));
         using var scene = ResourceLoader.Load<PackedScene>(GameScene) ?? throw new InvalidDataException("Recovered game scene is missing.");
         var game = scene.Instantiate<NGame>();
         GameCreated = true;
         GetTree().Root.AddChild(game);
         await game.GameStartupComplete;
         if (game.MainMenu == null) throw new InvalidOperationException("The game did not reach its main menu.");
+        if (ModLaunchSettings.Enabled) ModStartWatch.MainMenuReached();
         _game = game;
         _graphics.GameStarted();
         // The pre-0.113 initializer has a different ABI. Only offer the experimental bridge with the inspected interface.
@@ -73,7 +78,10 @@ public sealed partial class GameEntry : Node, IGameEntry
         string seed = OS.GetEnvironment("STS2_AUTOSLAY");
         if (seed.Length == 0) return;
         var player = typeof(NGame).Assembly.GetType("MegaCrit.Sts2.Core.AutoSlay.AutoSlayer", throwOnError: true)!;
-        player.GetMethod("Start")!.Invoke(Activator.CreateInstance(player), [seed, null]);
+        MethodInfo start = player.GetMethod("Start")!;
+        // Builds differ in what follows the seed (a log file, or a mode, a log file and a popups switch); a null mode is a standard run.
+        object?[] arguments = start.GetParameters().Select(p => p.Position == 0 ? seed : p.HasDefaultValue ? p.DefaultValue : null).ToArray();
+        start.Invoke(Activator.CreateInstance(player), arguments);
     }
 
     /// <inheritdoc />
@@ -88,7 +96,9 @@ public sealed partial class GameEntry : Node, IGameEntry
 
     /// <summary>
     /// Hands the game's mod loader the woven code mods listed beside the game, which the assembly hook finds in the same
-    /// folder, and their manifests in the app's mods folder. The loader runs during the game's own startup, after this.
+    /// folder, and their manifests in the app's mods folder; publishes the imported mods that are on there (a mod without code as
+    /// its manifest and pack only), lets those with an assembly patch the game with Harmony, and gives each its approved relay.
+    /// The loader runs during the game's own startup, after this.
     /// </summary>
     private static void PrepareMods()
     {
@@ -97,10 +107,15 @@ public sealed partial class GameEntry : Node, IGameEntry
             GD.Print("Mods are off: no mod assemblies, manifests or packs are loaded.");
             return;
         }
-        if (BuiltInMods.All.Count == 0 && Godot.FileAccess.FileExists(ModCatalog))
-            BuiltInMods.Register(BuiltInMods.ParseCatalog(Godot.FileAccess.GetFileAsString(ModCatalog)), id => Assembly.Load(new AssemblyName(id)), message => GD.Print(message));
-        PhoneRelayConnector.Register(ProjectSettings.GlobalizePath("user://" + ModPackageImport.FolderName));
+        string? catalog = Godot.FileAccess.FileExists(ModCatalog) ? Godot.FileAccess.GetFileAsString(ModCatalog) : null;
+        ModStartWatch.Begin(ProjectSettings.GlobalizePath("user://launcher"));
+        HarmonyHost.Install(catalog == null ? null : BuiltInMods.GameHarmony(catalog));
+        if (BuiltInMods.All.Count == 0 && catalog != null)
+            BuiltInMods.Register(BuiltInMods.ParseCatalog(catalog), id => Assembly.Load(new AssemblyName(id)), message => GD.Print(message));
         BuiltInMods.WriteManifests(ProjectSettings.GlobalizePath("user://mods"), ProjectSettings.GlobalizePath("user://game"));
-        ModPackageImport.PublishResources(ProjectSettings.GlobalizePath("user://" + ModPackageImport.FolderName), ProjectSettings.GlobalizePath("user://mods"), BuiltInMods.All.Select(mod => mod.Id).ToArray());
+        var selection = ModSelectionSettings.Read(ProjectSettings.GlobalizePath("user://launcher"));
+        BuiltInMods.UseImported(ModPackageImport.PublishMods(ProjectSettings.GlobalizePath("user://" + ModPackageImport.FolderName), ProjectSettings.GlobalizePath("user://mods"),
+            BuiltInMods.All.Select(mod => mod.Id).ToArray(), selection.DisabledIds));
+        PhoneRelayConnector.Register(ProjectSettings.GlobalizePath("user://" + ModPackageImport.FolderName));
     }
 }

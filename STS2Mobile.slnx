@@ -14,6 +14,7 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/FullGamePatcher/FullGamePatcher.csproj" />
+    <Project Path="tools/HarmonyEdit/HarmonyEdit.csproj" />
     <Project Path="tools/mono/MonoBuildTool/MonoBuildTool.csproj" />
     <Project Path="tools/SteamAotPatcher/SteamAotPatcher.csproj" />
   </Folder>
@@ -21,6 +22,7 @@
     <Project Path="tests/ModWeaver.Tests/ModWeaver.Tests.csproj" />
     <Project Path="tests/GamePack.Tests/GamePack.Tests.csproj" />
     <Project Path="tests/GamePatcher.Tests/GamePatcher.Tests.csproj" />
+    <Project Path="tests/HarmonyEdit.Tests/HarmonyEdit.Tests.csproj" />
     <Project Path="tests/STS2Mobile.Platform.Tests/STS2Mobile.Platform.Tests.csproj" />
     <Project Path="tests/STS2Mobile.Steam.Tests/STS2Mobile.Steam.Tests.csproj" />
     <Project Path="tests/SteamWire.Tests/SteamWire.Tests.csproj" />

@@ -12,5 +12,7 @@
     <ProjectReference Include="../STS2Mobile.SteamBridge.Protocol/STS2Mobile.SteamBridge.Protocol.csproj" />
     <!-- Compile only: the stub must never reach a publish folder or a project that references this one. -->
     <ProjectReference Include="../STS2Mobile.GameStub/STS2Mobile.GameStub.csproj" Private="false" PrivateAssets="all" />
+    <!-- Harmony as edited by tools/HarmonyEdit (scripts/stage-harmony.sh), staged by tools/prepare_full_game_project.py. -->
+    <Reference Include="0Harmony"><HintPath>../STS2Mobile.FullGame/staged/$(TargetFramework)/0Harmony.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

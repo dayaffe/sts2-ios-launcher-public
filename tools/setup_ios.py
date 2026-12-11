@@ -32,6 +32,7 @@ ASSETS = ROOT / "analysis/full-game-assets-clean-v1"
 TEXTURES = ROOT / "analysis/full-game-textures-astc-v1"
 SCENES = ROOT / "analysis/full-game-scenes-phone-v1"
 STEAM = ROOT / "analysis/steam-managed"
+HARMONY = ROOT / "analysis/harmony-managed"
 LIBRARY_BUILDER = "Microsoft.NET.Runtime.LibraryBuilder.Sdk"
 # The source files each prepared stage is made from, including the shared tool modules its scripts
 # import. A stage is prepared again when any of them changes.
@@ -56,6 +57,15 @@ STAGE_SOURCES = {
         "tools/dependencies.json",
         "tools/generate_steam_wire_model.py",
         "scripts/stage-steam.sh",
+        "Directory.Build.props",
+        ".editorconfig",
+    ],
+    "harmony": [
+        "tools/HarmonyEdit",
+        "tools/Shared",
+        "tools/Directory.Build.props",
+        "tools/dependencies.json",
+        "scripts/stage-harmony.sh",
         "Directory.Build.props",
         ".editorconfig",
     ],
@@ -166,17 +176,25 @@ def discover_game(explicit: str | None, home: Path | None = None) -> Path:
     return matches[0]
 
 
-def check_game(contents: Path, profile: dict) -> None:
-    for relative, key in [
-        ("Resources/Slay the Spire 2.pck", "pack_sha256"),
-        ("Resources/data_sts2_macos_arm64/sts2.dll", "assembly_sha256"),
-    ]:
-        path = contents / relative
-        if not path.is_file() or digest(path) != profile[key]:
-            raise ValueError(
-                f"Unsupported game input: {path.name}. This checkout supports Steam v{profile['version']} only. "
-                "The installation was not changed."
-            )
+def game_profiles(spec: dict) -> list[dict]:
+    """The tested builds: the beta's, then Steam's Stable when it is an older build."""
+    return [spec["game"], *spec["previous_game_profiles"]]
+
+
+def check_game(contents: Path, profiles: list[dict]) -> dict:
+    """The profile whose pack and game assembly the installed game has."""
+    pack = contents / "Resources/Slay the Spire 2.pck"
+    assembly = contents / "Resources/data_sts2_macos_arm64/sts2.dll"
+    if pack.is_file() and assembly.is_file():
+        found = {"pack_sha256": digest(pack), "assembly_sha256": digest(assembly)}
+        for profile in profiles:
+            if all(profile[key] == value for key, value in found.items()):
+                return profile
+    versions = " or ".join(f"v{profile['version']}" for profile in profiles)
+    raise ValueError(
+        f"Unsupported game input: its pack or sts2.dll is not a tested build's. This checkout supports Steam {versions} only. "
+        "The installation was not changed."
+    )
 
 
 def check_xcode(required: str, environment: dict) -> None:
@@ -222,7 +240,7 @@ def source_fingerprint(paths: list[Path]) -> dict[str, str]:
                 not file.name.endswith(".uid")
                 and file.name not in {"icon.png", "icon.png.import", "release_info.json"}
                 and file.is_file()
-                and not {"bin", "obj", ".godot", "__pycache__", "staged", "addons", "warmup"}
+                and not {"bin", "obj", ".godot", "__pycache__", "staged", "addons"}
                 & set(file.relative_to(ROOT).parts)
             ):
                 result[str(file.relative_to(ROOT))] = digest(file)
@@ -415,11 +433,11 @@ def provision_texture_encoder(spec: dict) -> None:
     )
 
 
-def prepare_assets(spec: dict, contents: Path, environment: dict) -> None:
+def prepare_assets(profile: dict, contents: Path, environment: dict) -> None:
     """Stage the game's resources, then the phone textures and scenes made from them."""
     stage(
         "assets",
-        {"pack": spec["game"]["pack_sha256"]} | stage_fingerprint("assets"),
+        {"pack": profile["pack_sha256"]} | stage_fingerprint("assets"),
         [ASSETS],
         lambda: run(
             [
@@ -466,15 +484,33 @@ def prepare_steam(environment: dict) -> None:
     )
 
 
+def prepare_harmony(environment: dict) -> None:
+    stage(
+        "harmony",
+        stage_fingerprint("harmony"),
+        [HARMONY],
+        lambda: run(["bash", "scripts/stage-harmony.sh", str(HARMONY)], "Prepare Harmony", environment),
+    )
+
+
 def pipeline(environment: dict, prepare_only: bool, install: bool = False) -> None:
     prepare_steam(environment)
-    # Before anything builds the patcher, which embeds the list (src/STS2Mobile.GamePatcher).
-    run(["bash", "scripts/list-game-references.sh"], "List game references", environment)
+    prepare_harmony(environment)
     run(
-        [str(PYTHON), "tools/prepare_full_game_project.py", "--steam", str(STEAM / "steam")],
+        [
+            str(PYTHON),
+            "tools/prepare_full_game_project.py",
+            "--steam",
+            str(STEAM / "steam"),
+            "--harmony",
+            str(HARMONY / "harmony"),
+        ],
         "Prepare host project",
         environment,
     )
+    # After the host's staged SteamKit2 and Harmony are in place, which it builds against, and before anything builds
+    # the patcher, which embeds the list (src/STS2Mobile.GamePatcher).
+    run(["bash", "scripts/list-game-references.sh"], "List game references", environment)
     run(["bash", "scripts/export-host.sh"], "Export host", environment)
     if install:
         # Signed with .local/device.json; its own steps print as it goes, and its logs are .work/logs/mono-*.log.

@@ -1,4 +1,5 @@
 using STS2Mobile.GamePatcher;
+using STS2Mobile.Platform;
 
 namespace STS2Mobile.GamePatcher.Tests;
 
@@ -45,13 +46,14 @@ public sealed class InstalledBuildTests : IDisposable
     }
 
     [InstalledGameFact]
-    public void AnOlderInstallOfTheTestedVersionIsTheBetaAndKeepsItsWarmup()
+    public void ATestedGameWithNoRecordIsKnownByItsReleaseInformationButNotItsBranch()
     {
         File.Copy(Path.Combine(Path.GetDirectoryName(InstalledGame.Data!)!, "release_info.json"), Path.Combine(_game, "release_info.json"));
         var installed = InstalledBuild.Read(_game)!;
-        Assert.Equal(new InstalledBuild(InstalledBuild.BetaBranch, GameProfile.Current.Steam!.Manifest, 0, "0.113.0", Tested: true), installed);
+        var profile = InstalledGame.Profile!;
+        Assert.Equal(new InstalledBuild("", profile.Steam!.Manifest, 0, profile.Version, Tested: true), installed);
         // The stamp the app used before profiles were a list, so an install that has warmed up does not do it again.
-        Assert.Equal("v0.113.0-full-game-integration-v1", installed.WarmupId);
+        Assert.Equal($"v{profile.Version}-full-game-integration-v1", installed.WarmupId);
     }
 
     [Fact]
@@ -89,19 +91,6 @@ public sealed class InstalledBuildTests : IDisposable
     }
 
     [Fact]
-    public void ThePreviousVersionStaysTested()
-    {
-        // A phone still on v0.111.0 keeps playing it as tested after the app moves on to v0.113.0.
-        var previous = Assert.Single(GameProfile.Known, profile => profile.Version == "0.111.0");
-        Assert.NotSame(GameProfile.Current, previous);
-        Assert.Same(previous, GameProfile.ForManifest(5045320271505434676));
-        Assert.Same(previous, GameProfile.ForAssembly("9cb4f1ad8c9f284aa8fec3122ffd6d780bbf543d875c817abdd12ff63fbf12b4"));
-        Assert.Same(previous, GameProfile.ForReleaseInfo("97c0cef5a032ff6ed0826c161f5b72778753e9645c3f6dfe9503b5c3d03a8530"));
-        Assert.Equal("v0.111.0-full-game-integration-v1", previous.WarmupId);
-        Assert.Equal([".godot/imported/orobas.png-7744e6bafdffb9ae994beeceb9e505ae.bptc.ctex"], previous.TexturesKeptOriginal);
-    }
-
-    [Fact]
     public void ThePinsFollowTheLayout()
     {
         var profile = GameProfile.Current;
@@ -111,5 +100,7 @@ public sealed class InstalledBuildTests : IDisposable
         Assert.Equal(profile.Unchanged["SmartFormat.dll"], profile.Pin("SmartFormat.dll"));
         Assert.Equal(["original/Sentry.dll", "original/Sentry.Godot.dll"], GameLayout.Files.Where(file => file.Optional).Select(file => file.GamePath));
         Assert.Equal(["Steamworks.NET.dll", "SmartFormat.dll", "SmartFormat.ZString.dll"], GameLayout.UnchangedAssemblies);
+        Assert.All(GameLayout.Files.Where(file => file.GamePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)),
+            file => Assert.True(ModPackageImport.IsReservedId(Path.GetFileNameWithoutExtension(file.GamePath))));
     }
 }

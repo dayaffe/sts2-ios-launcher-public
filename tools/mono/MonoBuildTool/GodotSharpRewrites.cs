@@ -4,8 +4,8 @@ using Mono.Cecil.Cil;
 
 namespace STS2Mobile.Tools.Mono;
 
-// The names added to GodotSharp (ProofCallableTrampolines, ProofInvoke) keep those of the original Mono prototype
-// on purpose: the output's hash, pinned in tools/dependencies.json, is that of the GodotSharp.dll played on the phone.
+// The emitted helper names (ProofCallableTrampolines, ProofInvoke) are fixed so the rewritten GodotSharp.dll
+// keeps the reproducible hash pinned in tools/dependencies.json.
 public static class GodotSharpRewrites
 {
     private const string Holder = "ProofCallableTrampolines";

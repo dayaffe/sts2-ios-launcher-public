@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Record game members referenced by the host and adapters so preparation can check compatibility.
+# The game members the app's own code uses (STS2Mobile.GameHost and STS2Mobile.GameAdapters, compiled against the game stub), listed
+# into .tools/game-references.txt. The patcher embeds the list and preparation refuses a game build that lacks one of them
+# (src/STS2Mobile.GamePatcher/GameReferenceList.cs). No game file takes part.
 #
 #   scripts/list-game-references.sh          write the list (./setup.sh runs this)
 #   scripts/list-game-references.sh --check  fail when the list is not the one the current sources make (scripts/test.sh runs this)

@@ -99,6 +99,26 @@ internal sealed class PortraitCombatLayout
         FitCombatFtueModal(tree.Root, portrait: true);
     }
 
+    /// <summary>
+    /// Runs right before rendering on every portrait frame so any <c>NPlayerHand.RefreshLayout</c> triggered after
+    /// <see cref="OnProcessFrame"/> (non-targeted card plays, card draws, async removals, or touch cancels) is restored
+    /// and retargeted to portrait slots before the frame is drawn.
+    /// </summary>
+    public void OnFramePreDraw(SceneTree tree)
+    {
+        if (HandStillness.ProofOldRule || !SafeAreaCanvas.IsPortrait || !GodotObject.IsInstanceValid(tree.Root))
+            return;
+
+        CombatReflection refl = EnsureReflection();
+        Node? activeRoom = refl.GetActiveCombatRoom();
+        if (activeRoom is not Control roomControl || !GodotObject.IsInstanceValid(roomControl) || !roomControl.IsInsideTree())
+            return;
+
+        Control? ui = roomControl.GetNodeOrNull<Control>("%CombatUi") ?? roomControl.GetNodeOrNull<Control>("CombatUi");
+        Control? hand = ui?.GetNodeOrNull<Control>("%Hand") ?? ui?.GetNodeOrNull<Control>("Hand");
+        SyncHandAndPlayabilityPortrait(hand, refl, out _);
+    }
+
     public void ApplyRoomImmediate(Control roomControl, float capHeight, float canvasHeight)
     {
         CombatReflection refl = EnsureReflection();
@@ -172,6 +192,16 @@ internal sealed class PortraitCombatLayout
         foreach (ulong id in _endTurnFilters.Keys)
             if (!GodotObject.IsInstanceIdValid(id)) dead.Add(id);
         foreach (ulong id in dead) _endTurnFilters.Remove(id);
+
+        dead.Clear();
+        foreach (ulong id in _bossArmOriginals.Keys)
+            if (!GodotObject.IsInstanceIdValid(id)) dead.Add(id);
+        foreach (ulong id in dead) _bossArmOriginals.Remove(id);
+
+        dead.Clear();
+        foreach (ulong id in _bossArmFits.Keys)
+            if (!GodotObject.IsInstanceIdValid(id)) dead.Add(id);
+        foreach (ulong id in dead) _bossArmFits.Remove(id);
     }
 
     /// <summary>
@@ -349,12 +379,22 @@ internal sealed class PortraitCombatLayout
             }
         }
 
-        bool holding = inCardPlay && draggedHolder != null;
+        Node? currentCardPlay = refl.HandCurrentCardPlayField?.GetValue(hand) as Node;
+        bool cardPlayQueuedForDeletion = currentCardPlay != null &&
+            (!GodotObject.IsInstanceValid(currentCardPlay) || currentCardPlay.IsQueuedForDeletion());
+        int rawDraggedIndex = refl.HandDraggedIndexField?.GetValue(hand) is int dragged ? dragged : -1;
+        bool holding = PortraitCombatMath.IsUncommittedCardHold(
+            inCardPlay,
+            draggedHolder != null,
+            rawDraggedIndex,
+            cardPlayQueuedForDeletion);
         int effectiveCount = PortraitCombatMath.EffectiveCardCount(activeHolders.Count, holding);
         bool twoRows = PortraitCombatMath.UsesTwoCardRows(effectiveCount);
         // A held card keeps its slot empty, so the rest of the hand stays still: every touch picks a card up, and closing the gap
         // then opening it again when the card went back made the whole hand bounce.
-        int heldIndex = holding && refl.HandDraggedIndexField?.GetValue(hand) is int dragged ? Math.Clamp(dragged, 0, activeHolders.Count) : -1;
+        int heldIndex = holding ? Math.Clamp(rawDraggedIndex, 0, activeHolders.Count) : -1;
+        if (draggedHolder != null)
+            _stillness.Forget(draggedHolder);
 
         int focusedIndex = -1;
         if (focusedObj is Control focusedControl)
@@ -386,11 +426,21 @@ internal sealed class PortraitCombatLayout
 
             bool isFocused = focusedIndex == i;
             var slotPosition = new Vector2(slot.LocalX, slot.LocalY);
-            if (!isFocused)
-                _stillness.RestoreIfRetargeted(holder, slotPosition, (Vector2)(refl.HolderTargetPosField?.GetValue(holder) ?? holder.Position));
-            ApplyHolderTargets(holder, refl, slot, isFocused);
-            if (isFocused) _stillness.Forget(holder);
-            else _stillness.Record(holder, slotPosition);
+            var slotScale = new Vector2(slot.Scale, slot.Scale);
+            Vector2 currentTargetPos = (Vector2)(refl.HolderTargetPosField?.GetValue(holder) ?? holder.Position);
+            Vector2 currentTargetScale = (Vector2)(refl.HolderTargetScaleField?.GetValue(holder) ?? holder.Scale);
+            float currentTargetAngle = (float)(refl.HolderTargetAngleField?.GetValue(holder) ?? holder.RotationDegrees);
+
+            bool retargeted = _stillness.RestoreIfRetargeted(
+                holder,
+                slotPosition,
+                currentTargetPos,
+                currentTargetScale,
+                currentTargetAngle);
+            if (!retargeted && !isFocused)
+                _stillness.ClampOvershoot(holder, slotPosition, slotScale, slot.AngleDegrees);
+            ApplyHolderTargets(holder, refl, slot, isFocused, retargeted);
+            _stillness.Record(holder, slotPosition, slotScale, slot.AngleDegrees);
 
             if (cardNode != null)
             {
@@ -454,7 +504,7 @@ internal sealed class PortraitCombatLayout
         }
     }
 
-    private static void ApplyHolderTargets(Control holder, CombatReflection refl, PortraitCardSlot slot, bool isFocused)
+    private static void ApplyHolderTargets(Control holder, CombatReflection refl, PortraitCardSlot slot, bool isFocused, bool retargeted)
     {
         var targetPos = new Vector2(slot.LocalX, slot.LocalY);
         var targetScale = new Vector2(slot.Scale, slot.Scale);
@@ -468,14 +518,14 @@ internal sealed class PortraitCombatLayout
             // The focused card snaps to its spot (the game's own focus layout snaps it elsewhere first), so it stays under a finger.
             if (MathF.Abs(holder.Position.Y - targetPos.Y) > 0.5f)
                 holder.Position = new Vector2(holder.Position.X, targetPos.Y);
-            if ((currentTargetPos - targetPos).LengthSquared() > 0.25f)
+            if (retargeted || (currentTargetPos - targetPos).LengthSquared() > 0.25f)
                 refl.HolderSetTargetPosMethod?.Invoke(holder, [targetPos]);
-            if (MathF.Abs(holder.Scale.X - targetScale.X) > 0.002f || MathF.Abs(currentTargetScale.X - targetScale.X) > 0.002f)
+            if (retargeted || MathF.Abs(holder.Scale.X - targetScale.X) > 0.002f || MathF.Abs(currentTargetScale.X - targetScale.X) > 0.002f)
             {
                 refl.HolderTargetScaleField?.SetValue(holder, targetScale);
                 refl.HolderSetScaleInstantlyMethod?.Invoke(holder, [targetScale]);
             }
-            if (MathF.Abs(holder.RotationDegrees) > 0.05f || MathF.Abs(currentTargetAngle) > 0.05f)
+            if (retargeted || MathF.Abs(holder.RotationDegrees) > 0.05f || MathF.Abs(currentTargetAngle) > 0.05f)
             {
                 refl.HolderTargetAngleField?.SetValue(holder, 0f);
                 refl.HolderSetAngleInstantlyMethod?.Invoke(holder, [0f]);
@@ -483,11 +533,11 @@ internal sealed class PortraitCombatLayout
         }
         else
         {
-            if ((currentTargetPos - targetPos).LengthSquared() > 0.25f)
+            if (retargeted || (currentTargetPos - targetPos).LengthSquared() > 0.25f)
                 refl.HolderSetTargetPosMethod?.Invoke(holder, [targetPos]);
-            if (MathF.Abs(currentTargetScale.X - targetScale.X) > 0.002f)
+            if (retargeted || MathF.Abs(currentTargetScale.X - targetScale.X) > 0.002f)
                 refl.HolderSetTargetScaleMethod?.Invoke(holder, [targetScale]);
-            if (MathF.Abs(currentTargetAngle - slot.AngleDegrees) > 0.05f)
+            if (retargeted || MathF.Abs(currentTargetAngle - slot.AngleDegrees) > 0.05f)
                 refl.HolderSetTargetAngleMethod?.Invoke(holder, [slot.AngleDegrees]);
         }
 
@@ -1461,7 +1511,7 @@ internal sealed class PortraitCombatLayout
         /// <summary>The game's layout call failed for this creature: its health display stays as the game draws it.</summary>
         public bool StateDisplayLayoutFailed { get; private set; }
 
-        /// <summary>The creature's parts drawn larger in portrait: its health display and what that holds, its hit box and its intents.</summary>
+        /// <summary>The creature's parts drawn larger in portrait combat: its health display and what that holds, its hit box and its intents.</summary>
         public readonly Control? Display, Hitbox, Intents, Nameplate, HpBar, HpBarHitbox, PowerContainer;
 
         private CreatureDesktopState(Control creature, CombatReflection refl)
@@ -1915,6 +1965,7 @@ internal sealed class PortraitCombatLayout
         public readonly FieldInfo? FoolCombatUiField;
 
         public readonly PropertyInfo? HandInCardPlayProp;
+        public readonly FieldInfo? HandCurrentCardPlayField;
         public readonly FieldInfo? HandIsDisabledField;
         public readonly FieldInfo? HandDraggedIndexField;
         public readonly PropertyInfo? HandFocusedHolderProp;
@@ -2000,6 +2051,7 @@ internal sealed class PortraitCombatLayout
 
             Type? handType = sts2.GetType("MegaCrit.Sts2.Core.Nodes.Combat.NPlayerHand");
             HandInCardPlayProp = handType?.GetProperty("InCardPlay", InstAll);
+            HandCurrentCardPlayField = FindField(handType, "_currentCardPlay");
             HandIsDisabledField = FindField(handType, "_isDisabled");
             HandDraggedIndexField = FindField(handType, "_draggedHolderIndex");
             HandFocusedHolderProp = handType?.GetProperty("FocusedHolder", InstAll);

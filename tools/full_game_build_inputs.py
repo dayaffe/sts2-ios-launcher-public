@@ -21,6 +21,8 @@ SOURCE_PROJECTS = (
     "STS2Mobile.GameAdapters",
     "STS2Mobile.GameHost",
     "STS2Mobile.GameStub",
+    "STS2Mobile.GamePatcher",
+    "STS2Mobile.GamePack",
     "STS2Mobile.SteamWire",
 )
 SOURCE_SUFFIXES = {
@@ -40,8 +42,21 @@ SOURCE_SUFFIXES = {
     ".py",
     ".sh",
     ".lock",
+    ".ttf",
+    ".otf",
+    ".import",
 }
 IGNORED_DIRECTORIES = {"bin", "obj", ".godot"}
+IGNORED_FILES = {"icon.png.import"}
+
+
+def is_tracked_project_file(relative: Path) -> bool:
+    if relative.name in IGNORED_FILES or IGNORED_DIRECTORIES & set(relative.parts):
+        return False
+    if relative.suffix in SOURCE_SUFFIXES:
+        return True
+    return relative.parts[:3] == ("src", "STS2Mobile.FullGame", "fonts") and relative.suffix == ".txt"
+
 
 def snapshot(root: Path = ROOT) -> dict[str, str]:
     files = {}
@@ -51,7 +66,7 @@ def snapshot(root: Path = ROOT) -> dict[str, str]:
     for project in SOURCE_PROJECTS:
         for path in sorted((root / "src" / project).rglob("*")):
             relative = path.relative_to(root)
-            if path.is_file() and path.suffix in SOURCE_SUFFIXES and not IGNORED_DIRECTORIES & set(relative.parts):
+            if path.is_file() and is_tracked_project_file(relative):
                 files[str(relative)] = sha256_file(path)
     for folder in ("mods", "tools", "scripts"):
         for path in sorted((root / folder).rglob("*")):

@@ -6,11 +6,11 @@ The app's build reads no game file, and needs no Steam install. The game's assem
 
 `./setup.sh` runs all of it, unsigned, and ends with `analysis/full-game-mono/FullGame.ipa`:
 
-1. Provision the toolchain, FMOD and Spine.
-2. Generate static Steam serializers and stage the patched SteamKit2.
-3. Prepare the host project and a placeholder icon.
-4. Export the Godot host: the Xcode project and the main pack, with an empty stub in place of the app's library.
-5. Prepare native lifecycle and presentation fixes in the generated Xcode project.
+1. Provision the toolchain (.NET, LibraryBuilder with the `FullInterp` edit, Godot), FMOD, Spine, and the native texture encoder (`astc-encoder` and `bcdec`).
+2. Generate static Steam serializers and stage the patched SteamKit2 (`scripts/stage-steam.sh`), and stage the edited Harmony (`scripts/stage-harmony.sh`).
+3. Prepare the host project (staged native extensions, SteamKit2, Harmony and a placeholder icon) and write the game member reference list to `.tools/game-references.txt` (`scripts/list-game-references.sh`).
+4. Export the Godot host (`scripts/export-host.sh`): the Xcode project and the main pack, with an empty stub in place of the app's library.
+5. Prepare native lifecycle, presentation, orientation, appearance, haptics, file sharing, overlay and GPU watch files in the generated Xcode project (`tools/prepare_full_game_xcode.py`, run by `scripts/export-host.sh`).
 6. Build the Mono app: `scripts/build-mono.sh --unsigned`.
 
 `./setup.sh --prepare-only` stops before step 6, for a signed build next. `./setup.sh --install` replaces step 6 with a signed build and installs it on the connected iPhone (see "Signing and installing"). The Xcode scheme uses the Release configuration and physical-device libraries. It cannot build for a simulator. `scripts/simulator.sh` makes a simulator app from its output, for testing (`tools/mono/simulator_app.py`).
@@ -30,14 +30,14 @@ The app's build reads no game file, and needs no Steam install. The game's assem
   - `check_mono_build.py`: confirms all eleven in the built files, that the library is stripped, and that everything the app and the game refer to is in the publish. To run it alone: `tools/python/bin/python3 tools/mono/check_mono_build.py`.
   - The host project sets workarounds 2 and 5, and `build_mono.py` sets workaround 1 and links the C files of workarounds 6 and 9.
 - The app's library is stripped, and `analysis/full-game-mono/STS2Mobile.FullGame` keeps the symbols: read native crash reports against that copy. `REMOVED_ASSEMBLIES` in `check_mono_build.py` lists the .NET assemblies left out of the publish. When adding a patch profile for a new game version, rebuild with that game in `analysis/game-files`, so the check covers what it refers to. Names built in strings at run time are out of the check's sight, so also search the game for removed names.
-- Every step is pinned in the `mono` section of `tools/dependencies.json`: the LibraryBuilder pack, `AppleBuild.targets` before and after its edit, `GodotSharp.dll` before and after its rewrite, and `libmonosgen-2.0.a`, the source of the code the binary patches change. A mismatch stops the build. The linked library has no pinned hash of its own, because it embeds absolute build paths.
+- Every step is pinned in `tools/dependencies.json`: the LibraryBuilder pack archive in `downloads`, and `AppleBuild.targets` before and after its edit, `GodotSharp.dll` before and after its rewrite, `libmonosgen-2.0.a` (the source of the code the binary patches change), and the hot reload static component (`hot_reload_component_sha256`) in `mono`. A mismatch stops the build. The linked library has no pinned hash of its own, because Mono's AOT compiler embeds per-build module identifiers.
 
 ## Mono workarounds
 
 The game's code, and the app's code that uses it, runs in Mono's interpreter (Mono 10.0.12, full AOT plus interpreter), while the rest is AOT compiled. Mono needs these eleven workarounds for that, numbered as in the code's comments and in `CHECKS` in `tools/mono/check_mono_build.py`, which confirms each in the built app. Besides them, setup edits the LibraryBuilder pack's `AppleBuild.targets` to the `FullInterp` AOT mode (`tools/setup_ios.py`), and `edit_autoinit` in `mono_library.py` makes startup call `mono_jit_set_aot_mode (MONO_AOT_MODE_INTERP)` in place of `mono_jit_set_aot_only (true)`.
 
 1. The AOT compiler asserts in its dedup step. The publish sets `iOSLikeDedup=false` (`build_mono.py`).
-2. The app's assemblies that use the game, `STS2Mobile.GameHost` and `STS2Mobile.GameAdapters`, cannot be AOT compiled: the game's assemblies are absent at build time and change with every game build, and an AOT module whose dependency is missing or changed is unusable. The host project's `InterpretGameAssemblies` target has them interpreted, and the check also confirms the library exports Godot's entry point `godotsharp_game_main_init` exactly once.
+2. The app's assemblies that use the game, `STS2Mobile.GameHost` and `STS2Mobile.GameAdapters`, cannot be AOT compiled: the game's assemblies are absent at build time and change with every game build, and an AOT module whose dependency is missing or changed is unusable. `0Harmony` is also interpreted at startup rather than AOT compiled. The host project's `InterpretGameAssemblies` target has all three interpreted, and the check also confirms the library exports Godot's entry point `godotsharp_game_main_init` exactly once.
 3. The AOT compiler asserts on the custom modifier in the function pointer type of `Godot.Callable._trampoline`. The modifiers are stripped from GodotSharp (`MonoBuildTool`, `GodotSharpRewrites.cs`).
 4. Mono's `key_from_id` calls `strcmp(NULL, ".dll")` for an assembly name without a dot, which crashes at startup. A one-instruction patch of the linked library (`patch_key_from_id` in `mono_library.py`).
 5. In library mode CoreLib's globalization calls throw `DllNotFoundException` at the first culture lookup. The host project adds `libSystem.Globalization.Native` to `DirectPInvokes`.
@@ -93,6 +93,7 @@ Each is an environment variable, passed to `scripts/simulator-run.sh` as `ENV=VA
 
 - `STS2_AUTO_TAP=<label|label|...>`: the launcher presses those buttons, in order, as they appear. Each screen is logged as `Screen [step]: text | buttons`. A fresh install asks about Steam Cloud saves before Play: pass `Keep the saves on this iPhone` to leave them alone.
 - `STS2_SCREEN=<name>`: opens one launcher screen with made-up content and nothing else, for a screenshot (the names are in `LauncherPreview.cs`; `account-signout` shows the sign-out confirmation).
+- `STS2_APPEARANCE=light|dark|system`: overrides launcher and UIKit setup overlay Appearance for that launch only without changing the saved preference (`LauncherAppearance.cs`).
 - `STS2_FREE_BYTES=<n>` stands in for the free space; `STS2_START_FAILURE=start|unsupported` and `STS2_PREPARE_FAILURE=1` stand in for those failures.
 - `STS2_CLOUD_SEND_DRY_RUN=1`: a Send does everything but the upload calls and logs what it would send. A Send whose confirmation `STS2_AUTO_TAP` presses is refused unless `STS2_CLOUD_SEND_REAL=1` is also set.
 - `STS2_AUTOSLAY=<seed>`: the game's own automatic player plays a whole new run and returns to the menu, logging `[AutoSlay] [MemProfile]` lines per room. Pass `STS2_AUTO_TAP=Play` too. It replaces the saved run and changes unlocks, so copy `Documents/steam` first and restore it after.
@@ -102,11 +103,10 @@ Each is an environment variable, passed to `scripts/simulator-run.sh` as `ENV=VA
 - `STS2_MODS=1` or `0` turns the launcher's mods switch on or off for that launch only; the saved choice is not changed.
 - `STS2_IMPORT_MOD=<name>.zip` imports that zip from the app's `Documents` during preparation, through the same importer as **Import from Files**. It skips the question a code mod asks, so it is for tests only.
 - `--headless` as a launch argument runs preparation with no renderer.
-- `STS2_PORTRAIT_PROOF=<mode>` (`PortraitProof.cs` and the `PortraitProof*.cs` files beside it) opens a portrait or landscape state directly and logs each step as `Portrait proof` lines, with what does not fit the screen and the touch targets under 44 points. Settings: `settings-off`, `settings-default-on`, `settings-live-on`, `settings-live-off`, `relaunch-portrait`. Fights and runs: `combat-suite`, `between-suite`, `map-acts`, `run-potion-5`, `run-relics-30`, `run-relics-30-page2`. Screen audits: `audit-menus`, `audit-run`, `audit-victory`, `audit-landscape`. Touch: `touch-suite`, `touch-rewards`, `touch-choices`, `switch-mid-choice`, `phone-notes`, and `stock-landscape` (landscape plays as the desktop game does). Most start a run, and a won fight adds to the profile's counters; `audit-run` and `audit-victory` end one, which records a loss or a win. Copy `Documents/steam` first and restore it after.
-- `STS2_PORTRAIT_NOFIT=1` turns off the portrait fit for screens with no layout of their own, so a proof run can measure how wide each one needs.
-- `STS2_GPU_FAULT_TEST=1` treats every GPU command buffer as failed from 60 s after launch, to show the screen the app puts up when the picture stops.
-
-One switch is for `scripts/test.sh`, not the app: `STS2_TEST_MOD_ZIP=<path to a mod zip>` makes an installed-game test in `tests/GamePatcher.Tests` import that zip (the Quick Restart release it was written against) and prepare the game with it. Without it, or without the game on the Mac, that test reports as skipped.
+- `STS2_PORTRAIT_PROOF=<mode>` (`PortraitProof.cs` and the `PortraitProof*.cs` files beside it) opens a portrait or landscape state directly and logs each step as `Portrait proof` lines, with what does not fit the screen and the touch targets under 44 points. Settings: `settings-off`, `settings-default-on`, `settings-live-on`, `settings-live-off`, `relaunch-portrait`, `screen-fit`. Fights and runs: `combat-suite`, `between-suite`, `map-acts`, `run-potion-5`, `run-relics-30`, `run-relics-30-page2`. Screen audits: `audit-menus`, `audit-run`, `audit-victory`, `audit-landscape`. Touch: `touch-suite`, `touch-rewards`, `touch-choices`, `switch-mid-choice`, `phone-notes`, and `stock-landscape` (landscape plays as the desktop game does). Multiplayer: `steam-lobby`. Most start a run, and a won fight adds to the profile's counters; `audit-run` and `audit-victory` end one, which records a loss or a win. Copy `Documents/steam` first and restore it after.
+- `STS2_PORTRAIT_NOFIT=1` turns off the portrait fit (`PortraitScreenFit`) for screens with no layout of their own, so a proof run can measure how wide each one needs.
+- `STS2_GPU_FAULT_TEST=1` treats every Metal command buffer as failed from 60 s after launch (`native/gpu_watch.mm`), to show the screen the app puts up when the picture stops.
+- `STS2_MISSING_GAME_REFERENCE=1` adds a synthetic missing game member to the preparation reference check (`GamePreparation.cs`, `GameAssemblyPreparation.cs`), to test refusal of an incompatible game build.
 
 ## Local state
 
@@ -122,28 +122,28 @@ These paths are not publication files. Do not share generated game packs or comp
 
 ## Updating inputs
 
-A different game version needs its own patch profile: the patches, their count guards and the input hashes are written for v0.113.0, and still accept v0.111.0, the previous profile. Never replace expected hashes just to make setup accept a new game build.
+A different game version needs its own patch profile: the patches, their count guards and the input hashes are written for the two builds Steam serves now, v0.114.0 on the beta and v0.111.1 on Stable. Only those are supported. Never replace expected hashes just to make setup accept a new game build.
 
-Moving to a new game version (as done for v0.111.0 to v0.113.0):
+Moving to a new game version (as done for v0.113.0 to v0.114.0 on the beta, and for v0.111.1 on Stable):
 
-1. Install the new build with Steam on the Mac. The depot manifest id is the name of `depotcache/2868842_<manifest>.manifest` and `InstalledDepots` in `steamapps/appmanifest_2868840.acf`.
-2. In `tools/dependencies.json`, move the `game` block unchanged into `previous_game_profiles` (newest first), so a phone on that build stays tested. Write the new `game` block from `shasum -a 256` of the installed files (`release_info.json`, the pack, `sts2.dll` and the other assemblies), never from an error message.
-3. Bump the version in the profile ids together: `tools/profiles.py`, `TextureProfile` in `src/STS2Mobile.GamePack/GamePackBuilder.cs` and the label in `tools/FullGamePatcher/Program.cs`. Set `GAME_PACK_ENTRIES` in `tools/stage_full_game.py` from the new pack's directory.
-4. Run `./setup.sh --prepare-only` and `scripts/prepare-game-files.sh`, and fix each patch that fails in `src/STS2Mobile.GamePatcher`. Phones on the previous profile run the same patches, so a renamed target is found by either name (`GamePatch.Method(type, name, earlierName)`). Compare the patch report (`analysis/full-game-managed/public/game/profile.json`) with the previous version's, and look at every method whose patch moved.
-5. Copy `keptOriginal` from `analysis/full-game-textures-astc-v1/texture-report.json` into `textures_kept_original`.
-6. Run `scripts/test.sh`, build, and set up the new version on a phone. Measure setup's peak disk use for `peak_disk_bytes`, play a fight, and only then pin the installed-game tests' output hashes.
+1. Get the new build's files on the Mac. Steam installs one branch; the depot manifest id is the name of `depotcache/2868842_<manifest>.manifest` and `InstalledDepots` in `steamapps/appmanifest_2868840.acf`. For the other branch, `app_info_print 2868840` in Steam's console (`steam://open/console`) lists each branch's manifest under depot 2868842, and `download_depot 2868840 2868842 <manifest>` fetches it into `~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steamapps/content/app_2868840/depot_2868842/`.
+2. In `tools/dependencies.json`, `game` is the beta's build and `previous_game_profiles` holds Stable's when it is another build; drop every other profile. Write a profile from `shasum -a 256` of its files (`release_info.json`, the pack, `sts2.dll` and the other assemblies), never from an error message, with the pack's entry count as `pack_entries`.
+3. When the beta's build changes, bump the version in the profile ids together: `tools/profiles.py` and `TextureProfile` in `src/STS2Mobile.GamePack/GamePackBuilder.cs`.
+4. Run `./setup.sh --prepare-only` and `scripts/prepare-game-files.sh` (with `--game-path <folder>/SlayTheSpire2.app` for a build outside Steam's install), and fix each patch that fails in `src/STS2Mobile.GamePatcher`. Both builds run the same patches, so a renamed target is found by either name (`GamePatch.Method(type, name, earlierName)`). Compare the patch report (`analysis/full-game-managed/public/game/profile.json`) with the other build's, and look at every method whose patch moved.
+5. Copy `keptOriginal` from `analysis/full-game-textures-astc-v1/texture-report.json` into the profile's `textures_kept_original`.
+6. Run `scripts/test.sh` on each build. It tests the build in Steam's install and the one `scripts/prepare-game-files.sh` last prepared; for the other, prepare it with `--game-path`, run `STS2_GAME_DATA=<folder>/SlayTheSpire2.app/Contents/Resources/data_sts2_macos_arm64 scripts/test.sh`, then prepare Steam's install again. Then build, and set up the new version on a phone. Measure setup's peak disk use for `peak_disk_bytes` (on the Mac, the eight downloaded files plus the two packs in `analysis/full-game-reference`, which the app makes byte for byte), play a fight, and only then pin the installed-game tests' output hashes for that version.
 
 Python packages are pinned by wheel hash in `tools/requirements.txt`; to change one, replace its version and its `--hash` with the values PyPI lists for the `cp313` macOS arm64 wheel. NuGet packages are locked in the `packages*.lock.json` next to each project: the plain file for ordinary builds and tests, and one per runtime (`packages.ios-arm64.lock.json`, and `.mono` for the Mono publish) for the iOS publishes, whose dependencies differ. After changing a package reference, run the restores once with `RestoreLockedMode=false` in the environment (for example `RestoreLockedMode=false ./setup.sh`, `scripts/build-mono.sh` and `scripts/test.sh`), check the changed lock files and commit them.
 
 ### Multiplayer mod builds
 
-Reference `src/STS2Mobile.ModApi/STS2Mobile.ModApi.csproj` or its built `STS2Mobile.ModApi.dll` with copy-local disabled. The launcher supplies the assembly at runtime. The API namespace is `STS2Mobile.ModApi`. Use `Multiplayer.Lobbies` for Steam discovery, membership, metadata and chat. Call `Multiplayer.RequestSteamProfile(steamId)` on the game thread when a player selects a teammate. It returns true when the launcher presents its Open or Cancel prompt. Lobby events arrive on Steam's threads. `Multiplayer.Voice` exposes permission state, capture and playback of 16 kHz mono PCM on the game thread.
+Reference `src/STS2Mobile.ModApi/STS2Mobile.ModApi.csproj` or its built `STS2Mobile.ModApi.dll` with copy-local disabled. The launcher supplies the assembly at runtime. The API namespace is `STS2Mobile.ModApi`. Use `Multiplayer.Lobbies` for Steam discovery, membership, metadata and chat. It is null in a launch with code mods unless the player turned on Steam multiplayer for that launch on the launcher, so a mod that needs it checks for null and tells the player to turn it on. In such a launch the app signs in to Steam once, before the game starts: if that connection drops, lobby calls fail (a search returns null) until the player closes and reopens the app, so say that rather than retrying. Call `Multiplayer.RequestSteamProfile(steamId)` on the game thread when a player selects a teammate. It returns true when the launcher presents its Open or Cancel prompt. Lobby events arrive on Steam's threads. `Multiplayer.Voice` exposes permission state, capture and playback of 16 kHz mono PCM on the game thread.
 
 For relay access, include an optional `<mod-id>.cfg` beside the DLL and manifest in the import zip. Set `relay = wss://<host>` with a DNS hostname and no path. Call `Multiplayer.GetRelay()` from the mod assembly. When it returns a transport, call `Open(region, listener)` and dispose the socket when finished. A missing or declined relay leaves the mod free to use lobby chat. Do not include the API DLL in the zip.
 
 ## Troubleshooting
 
-- **Unsupported game hash (game files only):** supply the supported v0.113.0 installation. A matching version label alone is insufficient.
+- **Unsupported game hash (game files only):** supply a tested build's installation (v0.114.0 or v0.111.1; `--game-path` for one outside Steam's install). A matching version label alone is insufficient.
 - **Missing Xcode components:** finish Xcode's first-launch setup and install its iOS platform.
 - **Signing error:** check `team` in `.local/device.json` is your own team, signed in to Xcode. Do not copy another person's certificate or provisioning profile.
 - **Stale prepared inputs:** rerun `./setup.sh`, then reopen or rebuild the generated project.

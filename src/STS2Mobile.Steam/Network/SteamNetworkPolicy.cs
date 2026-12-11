@@ -32,8 +32,8 @@ public static class SteamNetworkPolicy
     // provider's virtual-host form; path-style addresses, which could name any bucket, are refused.
     private static readonly Regex[] CloudStorageHosts =
     [
-        // Amazon S3
-        new(@"^steamcloud-[a-z0-9]+(?:-[a-z0-9]+)*\.s3\.dualstack\.[a-z]{2}-[a-z]+-[0-9]\.amazonaws\.com\z", RegexOptions.CultureInvariant),
+        // Amazon S3 (dualstack or direct regional)
+        new(@"^steamcloud-[a-z0-9]+(?:-[a-z0-9]+)*\.s3(?:\.dualstack)?\.[a-z]{2}(?:-[a-z]+)+-[0-9]+\.amazonaws\.com\z", RegexOptions.CultureInvariant),
         // Google Cloud Storage
         new(@"^steamcloud-[a-z0-9]+(?:-[a-z0-9]+)*\.storage\.googleapis\.com\z", RegexOptions.CultureInvariant),
         // Microsoft Azure Blob Storage (account names are at most 24 lowercase letters and digits)
@@ -68,9 +68,16 @@ public static class SteamNetworkPolicy
     public static bool IsCloudStorage(Uri? uri)
     {
         return uri is { IsAbsoluteUri: true } && uri.Scheme == "https" && uri.Port == 443 &&
-            string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Fragment) &&
-            CloudStorageHosts.Any(pattern => pattern.IsMatch(uri.IdnHost));
+            string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Fragment) && IsCloudStorageHost(uri.IdnHost);
     }
+
+    public static bool IsCloudStorageHost(string host) => CloudStorageHosts.Any(pattern => pattern.IsMatch(host));
+
+    /// <summary>
+    /// Formats scheme, host and port only for diagnostics (never path, query or signed tokens).
+    /// </summary>
+    public static string DescribeDestination(Uri? uri) =>
+        uri is { IsAbsoluteUri: true } ? $"scheme={uri.Scheme} host={uri.IdnHost} port={uri.Port}" : "not an absolute URL";
 
     /// <summary>
     /// Names the destination a refusal concerns, for diagnostics; null when the destination is
@@ -80,12 +87,12 @@ public static class SteamNetworkPolicy
     public static string? DescribeRefusal(Uri? uri)
     {
         if (IsAllowed(uri)) return null;
-        return uri is { IsAbsoluteUri: true } ? $"scheme={uri.Scheme} host={uri.IdnHost} port={uri.Port}" : "not an absolute URL";
+        return DescribeDestination(uri);
     }
 
     public static void RequireAllowed(Uri? uri)
     {
         if (!IsAllowed(uri))
-            throw new NetworkPolicyException(NetworkPolicyFailure.InvalidDestination);
+            throw new NetworkPolicyException(NetworkPolicyFailure.InvalidDestination, DescribeDestination(uri));
     }
 }

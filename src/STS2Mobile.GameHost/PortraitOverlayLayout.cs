@@ -881,11 +881,21 @@ internal sealed class PortraitOverlayLayout
             {
                 Type type = set.GetType();
                 if (set.IsQueuedForDeletion() || !ReferenceEquals(type.GetField("_owner", InstAll)?.GetValue(set), bounds)) continue;
-                MethodInfo? align = type.GetMethods(InstAll).FirstOrDefault(m => m.Name == "SetAlignment" &&
-                    m.GetParameters() is { Length: 2 } p && p[0].ParameterType == typeof(Rect2) && p[1].ParameterType.IsEnum);
-                if (align == null) return;
+                MethodInfo? Align(Type first) => type.GetMethods(InstAll).FirstOrDefault(m => m.Name == "SetAlignment" &&
+                    m.GetParameters() is { Length: 2 } p && p[0].ParameterType == first && p[1].ParameterType.IsEnum);
                 Transform2D xform = bounds.GetGlobalTransform();
-                align.Invoke(set, [new Rect2(xform.Origin, bounds.Size * xform.Scale), Enum.Parse(align.GetParameters()[1].ParameterType, "Right")]);
+                var drawn = new Rect2(xform.Origin, bounds.Size * xform.Scale);
+                if (Align(typeof(Rect2)) is { } byRect)
+                {
+                    byRect.Invoke(set, [drawn, Enum.Parse(byRect.GetParameters()[1].ParameterType, "Right")]);
+                    return;
+                }
+                // Older builds align only to a control, measured by its own scale rather than the enlarged popup's, so the text
+                // tip is then moved out to the popup's drawn edge.
+                if (Align(typeof(Control)) is not { } byControl) return;
+                byControl.Invoke(set, [bounds, Enum.Parse(byControl.GetParameters()[1].ParameterType, "Right")]);
+                if (type.GetField("_textHoverTipContainer", InstAll)?.GetValue(set) is Control text)
+                    text.GlobalPosition += new Vector2(drawn.Size.X - bounds.Size.X * bounds.Scale.X, 0f);
                 return;
             }
         }

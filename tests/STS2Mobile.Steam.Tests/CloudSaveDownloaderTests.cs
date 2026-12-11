@@ -43,8 +43,18 @@ public class CloudSaveDownloaderTests
     public async Task ContentDifferentFromTheListingFailsTheDownload()
     {
         _stored["profile1/saves/progress.save"] = "tampered"u8.ToArray();
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
             Downloader((name, _) => Task.FromResult(_stored[name])).DownloadAsync(_listed, null, CancellationToken.None));
+        Assert.Contains("profile1/saves/progress.save", error.Message);
+    }
+
+    [Fact]
+    public async Task ZeroByteFileWithEmptyShaSucceeds()
+    {
+        CloudFileInfo[] emptyList = [new("profile1/saves/empty.save", 0, DateTimeOffset.UnixEpoch, "")];
+        var downloader = new CloudSaveDownloader(_ => Task.FromResult<IReadOnlyList<CloudFileInfo>>(emptyList), (_, _) => Task.FromResult(Array.Empty<byte>()));
+        var downloaded = await downloader.DownloadAsync(emptyList, null, CancellationToken.None);
+        Assert.Empty(Assert.Single(downloaded).Content);
     }
 
     [Fact]

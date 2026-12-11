@@ -13,7 +13,7 @@ config/use_custom_user_dir=true
 config/custom_user_dir_name="sts2-ios-full-game-development"
 config/features=PackedStringArray("4.5", "C#", "Mobile")
 config/icon="res://icon.png"
-boot_splash/bg_color=Color(0.118, 0.106, 0.18, 1)
+boot_splash/bg_color=Color(0.043, 0.047, 0.055, 1)
 boot_splash/show_image=false
 ; The game's settings have this too. With no game here, a download's log would otherwise wait for the next error.
 run/flush_stdout_on_print=true

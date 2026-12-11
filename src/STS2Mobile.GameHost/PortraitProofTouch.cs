@@ -84,19 +84,34 @@ internal static partial class PortraitProof
             await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
             await SetPlayerEnergyAsync(Sts2, player, 9m);
             await WaitFramesAsync(tree, 45);
-            string outcome = await DragStrikeOntoEnemyAsync(tree, e, cardIndex: e == 0 ? 1 : 3);
-            await TouchStepAsync(tree, $"touch-drag-enemy-{e}", outcome, results);
+            int cardIdx = e == 0 ? 1 : 3;
+            (string outcome, string motion) = await MeasureCardPlayMotionAsync(tree, cardIdx, () => DragStrikeOntoEnemyAsync(tree, e, cardIndex: cardIdx));
+            await TouchStepAsync(tree, $"touch-drag-enemy-{e}", $"{outcome} motion[{motion}]", results);
         }
 
-        // Eight cards in two rows: a back-row card dragged from its top strip.
+        // Five-card non-targeted card play: remaining cards must glide without desktop-target jolts or reversals.
+        await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
+        await SetPlayerEnergyAsync(Sts2, player, 9m);
+        await WaitFramesAsync(tree, 45);
+        (string defendFive, string defendFiveMotion) = await MeasureCardPlayMotionAsync(tree, 1, () => DragNonTargetedCardAsync(tree, cardIndex: 1, fy: 0.4f));
+        await TouchStepAsync(tree, "touch-drag-defend-five", $"{defendFive} motion[{defendFiveMotion}]", results);
+
+        // Eight cards in two rows: a back-row Strike and a back-row Defend dragged from their top strip.
         await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD",
             "DEFEND_IRONCLAD", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD"]);
         await SetPlayerEnergyAsync(Sts2, player, 9m);
         await WaitFramesAsync(tree, 60);
         await TouchStepAsync(tree, "touch-hand-two-rows", "eight cards", results);
         await LogHandGeometry(tree, "eight");
-        string backRow = await DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 0, fy: 0.12f);
-        await TouchStepAsync(tree, "touch-drag-back-row", backRow, results);
+        (string backRow, string backRowMotion) = await MeasureCardPlayMotionAsync(tree, 0, () => DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 0, fy: 0.12f));
+        await TouchStepAsync(tree, "touch-drag-back-row", $"{backRow} motion[{backRowMotion}]", results);
+
+        await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD",
+            "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
+        await SetPlayerEnergyAsync(Sts2, player, 9m);
+        await WaitFramesAsync(tree, 60);
+        (string defendEight, string defendEightMotion) = await MeasureCardPlayMotionAsync(tree, 0, () => DragNonTargetedCardAsync(tree, cardIndex: 0, fy: 0.12f));
+        await TouchStepAsync(tree, "touch-drag-defend-eight", $"{defendEight} motion[{defendEightMotion}]", results);
 
         // Hover tips at the edges: the leftmost hand card held, then Bash in the middle of a card choice (its Vulnerable tip is wide; a Defend has no tips, and the left slot sits under the screen's peek button in portrait).
         Control left = HandHolders(tree)[0];
@@ -189,6 +204,87 @@ internal static partial class PortraitProof
         int handAfter = HandHolders(tree).Count;
         bool played = handAfter == handBefore - 1 && hpAfter < hpBefore;
         return $"card={card} from=({start.X:F0},{start.Y:F0}) to=({target.X:F0},{target.Y:F0}) played={played} hp={hpBefore}->{hpAfter} hand={handBefore}->{handAfter} cardplay={InCardPlay(tree)}";
+    }
+
+    private static async Task<string> DragNonTargetedCardAsync(SceneTree tree, int cardIndex, float fy = 0.4f)
+    {
+        List<Control> holders = HandHolders(tree);
+        if (holders.Count == 0) return "no hand";
+        int handBefore = holders.Count;
+        Control holder = holders[Math.Clamp(cardIndex, 0, holders.Count - 1)];
+        string card = CardId(holder);
+        Vector2 start = PointOnCard(holder, 0.12f, fy);
+        Vector2 target = new(540f, 1000f);
+        await DragAsync(tree, start, target, steps: 14, holdFrames: 8);
+        await WaitFramesAsync(tree, 70);
+        int handAfter = HandHolders(tree).Count;
+        bool played = handAfter == handBefore - 1;
+        return $"card={card} from=({start.X:F0},{start.Y:F0}) to=({target.X:F0},{target.Y:F0}) played={played} hand={handBefore}->{handAfter} cardplay={InCardPlay(tree)}";
+    }
+
+    /// <summary>
+    /// Samples every rendered frame (<see cref="RenderingServer.FramePreDraw"/>) of the remaining hand cards during and
+    /// after a card play, measuring desktop-target leaks, direction reversals, and largest single-frame jumps.
+    /// </summary>
+    private static async Task<(string Outcome, string Motion)> MeasureCardPlayMotionAsync(
+        SceneTree tree,
+        int playedCardIndex,
+        Func<Task<string>> playAction)
+    {
+        List<Control> initial = HandHolders(tree);
+        ulong playedId = initial.Count > 0 ? initial[Math.Clamp(playedCardIndex, 0, initial.Count - 1)].GetInstanceId() : 0UL;
+        var prevCanvas = new Dictionary<ulong, Vector2>();
+        var prevRot = new Dictionary<ulong, float>();
+        var prevDeltaX = new Dictionary<ulong, float>();
+        var prevDeltaY = new Dictionary<ulong, float>();
+        int revX = 0, revY = 0, deskFrames = 0;
+        float maxJump = 0f, maxDownY = 0f, maxRotJump = 0f;
+
+        void OnPreDraw()
+        {
+            bool sawDesktop = false;
+            foreach (Control h in HandHolders(tree))
+            {
+                ulong id = h.GetInstanceId();
+                if (id == playedId) continue;
+                Vector2 canvas = h.GetGlobalTransformWithCanvas().Origin;
+                if (Field(h, "_targetPosition") is Vector2 target && target.Y > -200f)
+                    sawDesktop = true;
+                if (prevCanvas.TryGetValue(id, out Vector2 pc))
+                {
+                    float dx = canvas.X - pc.X;
+                    float dy = canvas.Y - pc.Y;
+                    maxJump = Math.Max(maxJump, canvas.DistanceTo(pc));
+                    maxDownY = Math.Max(maxDownY, dy);
+                    if (prevDeltaX.TryGetValue(id, out float pdx) && Math.Abs(dx) > 1.5f && Math.Abs(pdx) > 1.5f && Math.Sign(dx) != Math.Sign(pdx))
+                        revX++;
+                    if (prevDeltaY.TryGetValue(id, out float pdy) && Math.Abs(dy) > 1.5f && Math.Abs(pdy) > 1.5f && Math.Sign(dy) != Math.Sign(pdy))
+                        revY++;
+                    if (Math.Abs(dx) > 1.5f) prevDeltaX[id] = dx;
+                    if (Math.Abs(dy) > 1.5f) prevDeltaY[id] = dy;
+                }
+                if (prevRot.TryGetValue(id, out float pr))
+                    maxRotJump = Math.Max(maxRotJump, Math.Abs(h.RotationDegrees - pr));
+                prevCanvas[id] = canvas;
+                prevRot[id] = h.RotationDegrees;
+            }
+            if (sawDesktop) deskFrames++;
+        }
+
+        RenderingServer.FramePreDraw += OnPreDraw;
+        string outcome;
+        try
+        {
+            outcome = await playAction();
+            await WaitFramesAsync(tree, 20);
+        }
+        finally
+        {
+            RenderingServer.FramePreDraw -= OnPreDraw;
+        }
+
+        string motion = $"deskFrames={deskFrames} revX={revX} revY={revY} maxDownY={maxDownY:F1} maxJump={maxJump:F1} maxRot={maxRotJump:F1}";
+        return (outcome, motion);
     }
 
     /// <summary>Where each card's hitbox and drawn card are, and which control the GUI picks at each test point.</summary>

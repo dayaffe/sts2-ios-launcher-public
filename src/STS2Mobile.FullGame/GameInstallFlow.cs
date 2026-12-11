@@ -58,7 +58,7 @@ public sealed class GameInstallFlow
             var normal = await CheckCodeAsync(_installer.Check(builds.Normal), attempt);
             var beta = await CheckCodeAsync(_installer.Check(builds.Beta), attempt);
             bool normalUsable = normal.Problem == GameVersionProblem.None, betaUsable = beta.Problem == GameVersionProblem.None;
-            if (!normalUsable && !betaUsable) return GameInstallMessages.NeitherUsable(normal, beta);
+            if (!normalUsable && !betaUsable) return GameInstallMessages.NeitherUsable(normal, beta, LauncherTheme.DeviceNoun());
             // A game still here (one that does not run, say) is replaced: a switch backs the saves up first.
             var installed = _installer.Pending == null ? InstalledBuild.Read(_gameFolder) : null;
             // Only a real choice is asked. With one version to offer, the question is whether to download it.
@@ -85,7 +85,7 @@ public sealed class GameInstallFlow
             _view.ShowProgress("Asking Steam for its current build...", -1, canGoBack: true);
             var builds = await ReadBuildsAsync(attempt);
             var check = await CheckCodeAsync(_installer.Check(builds.For(branch)), attempt);
-            if (check.Problem != GameVersionProblem.None) return GameInstallMessages.Problem(check, GameInstallMessages.Name(branch));
+            if (check.Problem != GameVersionProblem.None) return GameInstallMessages.Problem(check, GameInstallMessages.Name(branch), LauncherTheme.DeviceNoun());
             return await ConfirmAndDownloadAsync(check, installed, null, null, attempt);
         }
         catch (Exception error) when (error is not OperationCanceledException || !attempt.IsCancellationRequested)
@@ -99,7 +99,7 @@ public sealed class GameInstallFlow
     public async Task DeleteAsync(CancellationToken attempt)
     {
         long? bytes = _installer.Pending != null ? null : await Task.Run(() => _installer.GameBytes, attempt);
-        await AskAsync(GameInstallMessages.ConfirmDelete(bytes), "Delete the game", null, attempt, heading: "Delete the game");
+        await AskAsync(GameInstallMessages.ConfirmDelete(bytes, LauncherTheme.DeviceNoun()), "Delete the game", null, attempt, heading: "Delete the game");
         _view.ShowProgress("Deleting the game...", -1);
         await Task.Run(_installer.Delete, CancellationToken.None);
     }
@@ -113,7 +113,7 @@ public sealed class GameInstallFlow
             using var depot = await OpenAsync(check, attempt);
             var plan = _installer.Plan(check.Profile, depot.Manifest);
             check = CheckSpace(check, plan, "chosen");
-            if (check.Problem != GameVersionProblem.None) return GameInstallMessages.Problem(check, "chosen");
+            if (check.Problem != GameVersionProblem.None) return GameInstallMessages.Problem(check, "chosen", LauncherTheme.DeviceNoun());
             return await DownloadAsync(check, depot, plan, null, attempt);
         }
         catch (Exception error) when (error is not OperationCanceledException || !attempt.IsCancellationRequested)
@@ -129,15 +129,16 @@ public sealed class GameInstallFlow
         using var depot = await OpenAsync(check, attempt);
         var plan = _installer.Plan(check.Profile, depot.Manifest);
         check = CheckSpace(check, plan, name);
+        string device = LauncherTheme.DeviceNoun();
         // Before anything is deleted.
-        if (check.Problem != GameVersionProblem.None) return GameInstallMessages.Problem(check, name);
+        if (check.Problem != GameVersionProblem.None) return GameInstallMessages.Problem(check, name, device);
         long download = GameInstaller.DownloadBytes(plan);
-        await AskAsync(GameInstallMessages.Confirm(check, download, _installer.HasGameFiles, installed, other, otherName), "Download", null, attempt);
+        await AskAsync(GameInstallMessages.Confirm(check, download, _installer.HasGameFiles, installed, other, otherName, device), "Download", null, attempt);
         string? backup = null;
         if (GameInstallMessages.IsSwitch(installed, branch))
         {
             _view.ShowProgress("Copying your saves to a backup...", -1);
-            try { backup = await Task.Run(() => SaveBackup.Copy(ProjectSettings.GlobalizePath("user://"), branch, DateTime.UtcNow), attempt); }
+            try { backup = await Task.Run(() => SaveBackup.Copy(ProjectSettings.GlobalizePath("user://"), SaveBackup.BeforeSwitchTo(branch), DateTime.UtcNow), attempt); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 GD.PushError("The saves could not be backed up: " + error);
@@ -212,7 +213,7 @@ public sealed class GameInstallFlow
         }, attempt);
         var (after, peak) = MemoryFootprint.Read();
         var installed = InstalledBuild.Read(_gameFolder);
-        _view.SetNotice(GameInstallMessages.Downloaded(check, installed?.Version ?? check.Profile?.Version ?? "unknown", wire, backup));
+        _view.SetNotice(GameInstallMessages.Downloaded(check, installed?.Version ?? check.Profile?.Version ?? "unknown", wire, backup, LauncherTheme.DeviceNoun()));
         GD.Print($"Download: finished in {clock.ElapsedMilliseconds} ms. {result.Bytes / Megabyte} MB in {result.DownloadedChunks} chunks fetched, {result.ReusedChunks} chunks and {result.ReusedFiles} files from an earlier run. "
             + $"Footprint {before / Megabyte} MB before, {after / Megabyte} MB after, peak {peak / Megabyte} MB. Installed: {(installed == null ? "-" : GameInstallMessages.Describe(installed))}.");
         return null;
@@ -229,7 +230,7 @@ public sealed class GameInstallFlow
     private static string Failure(Exception error)
     {
         GD.PushError("The game download stopped: " + error);
-        return GameInstallMessages.Failure(error);
+        return GameInstallMessages.Failure(error, LauncherTheme.DeviceNoun());
     }
 
     private static string Describe(BranchBuild? build) => build == null ? "none" : $"build {build.BuildId} manifest {build.ManifestId}";

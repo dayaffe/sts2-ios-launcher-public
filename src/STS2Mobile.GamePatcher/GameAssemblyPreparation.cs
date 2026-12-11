@@ -61,6 +61,9 @@ public sealed class GameAssemblyPreparation(string gameFolder, GameProfile? prof
 
     private string Version => profile?.Version ?? version ?? "unknown";
 
+    /// <summary>Identifies the built-in mods this preparation weaves: a result made for other mod inputs is made again.</summary>
+    public string? ModInputs => modInputs;
+
     /// <summary>Which list the result was checked against, so a cached result needs no check and another list makes a new result.</summary>
     private string? References => gameReferences == null ? null : Sha256File.OfText(string.Join("\n", gameReferences));
 
@@ -73,15 +76,17 @@ public sealed class GameAssemblyPreparation(string gameFolder, GameProfile? prof
 
     /// <summary>The app's preparation: the running patcher, the catalog it was built with, and the profile for the build in the folder, if any.</summary>
     /// <param name="missingOnPurpose">Checks for <see cref="MissingOnPurpose"/> too, so the build is refused (a test switch).</param>
-    public static GameAssemblyPreparation ForApp(string gameFolder, bool includeImportedMods = true, bool missingOnPurpose = false) =>
+    /// <param name="selection">The player's mod switches.</param>
+    public static GameAssemblyPreparation ForApp(string gameFolder, bool includeImportedMods = true, bool missingOnPurpose = false, ModSelectionSettings? selection = null) =>
         ForApp(gameFolder, includeImportedMods, BuiltInModInput.InOriginalFolder, BuiltInModInput.OptionalIds(),
-            EmbeddedGameReferences(missingOnPurpose ? new[] { MissingOnPurpose } : []));
+            EmbeddedGameReferences(missingOnPurpose ? new[] { MissingOnPurpose } : []), selection);
 
     /// <param name="builtIn">The built-in mods' inputs, from the original folder.</param>
     /// <param name="optional">Built-in mods the game starts without when they cannot be prepared.</param>
     /// <param name="gameReferences">What the prepared assembly must have; the embedded list when null.</param>
+    /// <param name="selection">The player's mod switches; every imported mod on when null.</param>
     public static GameAssemblyPreparation ForApp(string gameFolder, bool includeImportedMods, Func<string, IReadOnlyList<BuiltInModInput>> builtIn, IReadOnlySet<string> optional,
-        IReadOnlyList<string>? gameReferences = null)
+        IReadOnlyList<string>? gameReferences = null, ModSelectionSettings? selection = null)
     {
         string patcher = typeof(GameAssemblyPreparation).Module.ModuleVersionId.ToString("N");
         var installed = InstalledBuild.Read(gameFolder);
@@ -90,8 +95,7 @@ public sealed class GameAssemblyPreparation(string gameFolder, GameProfile? prof
         string? refusal = null, notice = null;
         if (includeImportedMods)
         {
-            IReadOnlyList<BuiltInModInput> builtInMods = [];
-            try { builtInMods = builtIn(Path.Combine(gameFolder, GameFolder.Original)); }
+            try { mods = builtIn(Path.Combine(gameFolder, GameFolder.Original)).OrderBy(mod => mod.Id, StringComparer.Ordinal).ToArray(); }
             catch (Exception error) when (error is JsonException or InvalidDataException or IOException or UnauthorizedAccessException
                 or InvalidOperationException or KeyNotFoundException)
             {
@@ -100,9 +104,9 @@ public sealed class GameAssemblyPreparation(string gameFolder, GameProfile? prof
             }
             try
             {
-                mods = builtInMods.Concat(BuiltInModInput.InImportedFolder(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(gameFolder))!, ModPackageImport.FolderName)))
-                    .OrderBy(mod => mod.Id, StringComparer.Ordinal).ToArray();
-                if (mods.Select(mod => mod.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != mods.Count)
+                var imported = ImportedModFolder.CodeModsOn(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(gameFolder))!, ModPackageImport.FolderName), selection);
+                var ids = mods.Select(mod => mod.Id).Concat(imported).ToArray();
+                if (ids.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ids.Length)
                     throw new InvalidDataException("An imported mod has the same id as another mod or a built-in mod.");
             }
             catch (Exception error) when (error is JsonException or InvalidDataException or FileNotFoundException or DirectoryNotFoundException
@@ -226,6 +230,13 @@ public sealed class GameAssemblyPreparation(string gameFolder, GameProfile? prof
 
     private static string BuiltInNotice(IEnumerable<string> ids, string why) =>
         $"{string.Join(" and ", ids)} could not be prepared for this game, so the game starts without it: {why}";
+
+    /// <summary>
+    /// What the next launch's preparation would say about the imported mods, so the launcher can name a problem straight after a
+    /// change. Null when it would accept them, or when there is no game to prepare.
+    /// </summary>
+    public string? CheckMods() =>
+        File.Exists(Path.Combine(gameFolder, GameFolder.Original, GameProfile.GameAssembly)) ? modInputRefusal : null;
 
     public PreparationResult Run()
     {

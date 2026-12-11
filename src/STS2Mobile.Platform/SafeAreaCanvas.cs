@@ -24,17 +24,22 @@ public static unsafe class SafeAreaCanvas
     private const int BaseWidth = 1680, BaseHeight = 1080, WidestWidth = 2580, TallestHeight = 1260;
     private const float WidestRatio = 2.3888888f, NarrowestRatio = 1.3333334f;
 
-    /// <summary>Opt into the game's full-screen landscape layout instead of safe-area letterboxing.</summary>
-    public static bool FillScreen { get; set; }
-
     private static readonly delegate* unmanaged<double> SideInsetFunction = (delegate* unmanaged<double>)NativeExports.Find("sts2_screen_side_inset");
     private static readonly delegate* unmanaged<double> TopInsetFunction = (delegate* unmanaged<double>)NativeExports.Find("sts2_screen_top_inset");
+    private static readonly delegate* unmanaged<byte*> SafeAreaStateFunction = (delegate* unmanaged<byte*>)NativeExports.Find("sts2_safe_area_state");
     private static volatile bool _portrait;
+    private static volatile int _screenFit = (int)ScreenFit.SafeArea;
 
     /// <summary>Whether the game is currently using its portrait canvas rather than its default landscape canvas.</summary>
     public static bool IsPortrait => _portrait;
 
     public static void SetPortrait(bool portrait) => _portrait = portrait;
+
+    /// <summary>Whether landscape letterboxes inside the safe area or stretches edge-to-edge across the display.</summary>
+    public static ScreenFit ScreenFit => (ScreenFit)_screenFit;
+
+    public static void SetScreenFit(ScreenFit fit) =>
+        _screenFit = (int)(fit == ScreenFit.FullScreen ? ScreenFit.FullScreen : ScreenFit.SafeArea);
 
     /// <summary>
     /// The larger of the left and right safe-area insets as a fraction of the screen's width, from <c>native/orientation_guard.mm</c>.
@@ -48,11 +53,19 @@ public static unsafe class SafeAreaCanvas
     /// </summary>
     public static double TopInset() => TopInsetFunction != null ? TopInsetFunction() : 0;
 
+    /// <summary>Compact summary of UIKit window, root view, scene and screen safe-area geometry, or null off the phone.</summary>
+    public static string? DebugState() =>
+        SafeAreaStateFunction == null ? null : System.Runtime.InteropServices.Marshal.PtrToStringUTF8((nint)SafeAreaStateFunction());
+
     /// <summary>The canvas for a window of this many pixels: the aspect mode to set, and the canvas size through the out values.</summary>
     public static long Layout(int windowWidth, int windowHeight, out int canvasWidth, out int canvasHeight) =>
         _portrait
             ? ChoosePortrait(windowWidth, windowHeight, out canvasWidth, out canvasHeight)
-            : Choose(windowWidth, windowHeight, FillScreen ? 0 : SideInset(), out canvasWidth, out canvasHeight);
+            : Choose(windowWidth, windowHeight, SideInset(), ScreenFit, out canvasWidth, out canvasHeight);
+
+    /// <summary><see cref="Choose(int, int, double, out int, out int)"/> applying the chosen landscape <see cref="ScreenFit"/>.</summary>
+    public static long Choose(int windowWidth, int windowHeight, double sideInset, ScreenFit fit, out int canvasWidth, out int canvasHeight) =>
+        Choose(windowWidth, windowHeight, fit == ScreenFit.FullScreen ? 0 : sideInset, out canvasWidth, out canvasHeight);
 
     /// <summary>
     /// Portrait canvas: 1080 across, height matched to the phone's tall/narrow pixel ratio so there are no letterbox bars and the

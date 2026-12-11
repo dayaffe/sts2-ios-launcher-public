@@ -7,7 +7,9 @@ public static class GameNetworkPolicy
 
     public static bool IsAllowed(Uri? uri) =>
         uri is { IsAbsoluteUri: true } && uri.Scheme == "https" && uri.Port == 443 && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 &&
-        HostNames.IsPlainDnsName(uri.IdnHost) && HostNames.IsUnder(uri.IdnHost, Roots);
+        IsAllowedHost(uri.IdnHost);
+
+    public static bool IsAllowedHost(string? host) => HostNames.IsPlainDnsName(host) && HostNames.IsUnder(host!, Roots);
 
     public static void RequireAllowed(Uri? uri)
     {

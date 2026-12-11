@@ -29,12 +29,134 @@ public class PortraitCombatMathTests
     public void DraggingSixthCardKeepsTwoRowModeUntilCardPlayFinishes()
     {
         // When a 6-card hand begins dragging 1 card, 5 holders remain in CardHolderContainer while InCardPlay is true.
-        int whileDragging = PortraitCombatMath.EffectiveCardCount(activeHoldersInHand: 5, inUncommittedCardPlay: true);
+        bool whileHolding = PortraitCombatMath.IsUncommittedCardHold(
+            inCardPlay: true,
+            hasDraggedHolder: true,
+            draggedHolderIndex: 2,
+            cardPlayQueuedForDeletion: false);
+        Assert.True(whileHolding);
+        int whileDragging = PortraitCombatMath.EffectiveCardCount(activeHoldersInHand: 5, inUncommittedCardPlay: whileHolding);
         Assert.True(PortraitCombatMath.UsesTwoCardRows(whileDragging));
+
+        // Once Cleanup(true) clears _draggedHolderIndex and queues NCardPlay for deletion, the hold ends immediately
+        // even before Godot frees the node at end-of-frame.
+        Assert.False(PortraitCombatMath.IsUncommittedCardHold(
+            inCardPlay: true,
+            hasDraggedHolder: true,
+            draggedHolderIndex: -1,
+            cardPlayQueuedForDeletion: false));
+        Assert.False(PortraitCombatMath.IsUncommittedCardHold(
+            inCardPlay: true,
+            hasDraggedHolder: true,
+            draggedHolderIndex: 2,
+            cardPlayQueuedForDeletion: true));
 
         // Once the card play commits, 5 holders remain with InCardPlay false, collapsing to 1 row.
         int afterPlayed = PortraitCombatMath.EffectiveCardCount(activeHoldersInHand: 5, inUncommittedCardPlay: false);
         Assert.False(PortraitCombatMath.UsesTwoCardRows(afterPlayed));
+    }
+
+    [Fact]
+    public void RetargetDetectionCatchesDesktopOverwriteAcrossSameAndNextFrameAndIgnoresStaleRecords()
+    {
+        // Same frame (FramePreDraw after ProcessFrame): game overwrote portrait target (-92,-535) with desktop (-80,-50).
+        Assert.True(PortraitCombatMath.WasHandCardRetargeted(
+            hasRecord: true,
+            recordFrame: 100,
+            currentFrame: 100,
+            recordTargetX: -92f,
+            recordTargetY: -535f,
+            recordTargetScaleX: 1f,
+            recordTargetAngle: -2.5f,
+            currentTargetX: -80f,
+            currentTargetY: -50f,
+            currentTargetScaleX: 1f,
+            currentTargetAngle: -2.5f,
+            slotX: -162f,
+            slotY: -528f));
+
+        // Next frame (ProcessFrame after FramePreDraw): scale or angle drift alone still counts as retargeted.
+        Assert.True(PortraitCombatMath.WasHandCardRetargeted(
+            hasRecord: true,
+            recordFrame: 100,
+            currentFrame: 101,
+            recordTargetX: -92f,
+            recordTargetY: -535f,
+            recordTargetScaleX: 0.824f,
+            recordTargetAngle: -1.4f,
+            currentTargetX: -92f,
+            currentTargetY: -535f,
+            currentTargetScaleX: 0.90f,
+            currentTargetAngle: -1.4f,
+            slotX: -92f,
+            slotY: -535f));
+
+        // Unchanged portrait target: do not restore, let the card keep gliding.
+        Assert.False(PortraitCombatMath.WasHandCardRetargeted(
+            hasRecord: true,
+            recordFrame: 100,
+            currentFrame: 101,
+            recordTargetX: -92f,
+            recordTargetY: -535f,
+            recordTargetScaleX: 1f,
+            recordTargetAngle: -2.5f,
+            currentTargetX: -92f,
+            currentTargetY: -535f,
+            currentTargetScaleX: 1f,
+            currentTargetAngle: -2.5f,
+            slotX: -92f,
+            slotY: -535f));
+
+        // Stale record (e.g. a card that was dragged and returned several frames later): never snap back.
+        Assert.False(PortraitCombatMath.WasHandCardRetargeted(
+            hasRecord: true,
+            recordFrame: 100,
+            currentFrame: 105,
+            recordTargetX: -92f,
+            recordTargetY: -535f,
+            recordTargetScaleX: 1f,
+            recordTargetAngle: -2.5f,
+            currentTargetX: -80f,
+            currentTargetY: -50f,
+            currentTargetScaleX: 1f,
+            currentTargetAngle: -2.5f,
+            slotX: -92f,
+            slotY: -535f));
+
+        // Legacy rule ignores retargets when the card's portrait slot changed.
+        Assert.False(PortraitCombatMath.WasHandCardRetargeted(
+            hasRecord: true,
+            recordFrame: 100,
+            currentFrame: 100,
+            recordTargetX: -92f,
+            recordTargetY: -535f,
+            recordTargetScaleX: 1f,
+            recordTargetAngle: -2.5f,
+            currentTargetX: -80f,
+            currentTargetY: -50f,
+            currentTargetScaleX: 1f,
+            currentTargetAngle: -2.5f,
+            slotX: -162f,
+            slotY: -528f,
+            legacySameSlotOnly: true));
+    }
+
+    [Fact]
+    public void OvershootClampStopsSlowFrameLerpPastTargetWithoutTouchingNormalGlide()
+    {
+        // Normal step along (0, -540) -> (-92, -535) stays untouched.
+        (float nx, float ny) = PortraitCombatMath.ClampOvershootTowardTarget(0f, -540f, -25f, -538.6f, -92f, -535f);
+        Assert.Equal(-25f, nx);
+        Assert.Equal(-538.6f, ny);
+
+        // Slow-frame overshoot (dt * 7 > 1) snaps cleanly to the target instead of bouncing past it.
+        (float cx, float cy) = PortraitCombatMath.ClampOvershootTowardTarget(0f, -540f, -110f, -534f, -92f, -535f);
+        Assert.Equal(-92f, cx);
+        Assert.Equal(-535f, cy);
+
+        // Scalar overshoot clamp for angle/scale.
+        Assert.Equal(-2.5f, PortraitCombatMath.ClampScalarOvershoot(0f, -3.1f, -2.5f, 0.05f));
+        Assert.Equal(-1.2f, PortraitCombatMath.ClampScalarOvershoot(0f, -1.2f, -2.5f, 0.05f));
     }
 
     [Theory]
@@ -222,15 +344,5 @@ public class PortraitCombatMathTests
         Assert.Equal(slot.CanvasFeetY, squeezed.CanvasFeetY);
         Assert.Equal(0.76f * k, squeezed.BaseScale, 0.0001f);
         Assert.Equal(slot, PortraitCombatMath.SqueezeEnemySlot(slot, 1f));
-    }
-
-    [Fact]
-    public void UnplayableCardDimmingIsStrictlyNeutralGreyWithZeroColourCast()
-    {
-        var (r, g, b, a) = PortraitCombatMath.UnplayableBodyModulateRgba;
-        Assert.Equal(0.54f, r);
-        Assert.Equal(r, g);
-        Assert.Equal(g, b);
-        Assert.Equal(1f, a);
     }
 }

@@ -24,6 +24,7 @@ public sealed class PhoneGraphicsSettingsTests : IDisposable
             PortraitMode: false,
             PortraitDefault: false,
             StartInPortrait: false,
+            ScreenFit: ScreenFit.SafeArea,
             Preset: BatteryPreset.Maximum,
         });
         Assert.Equal(2.0 / 3.0, Defaults.ResolutionFactor, 1e-9);
@@ -64,7 +65,7 @@ public sealed class PhoneGraphicsSettingsTests : IDisposable
     public void SettingsSurviveSaveAndLoad()
     {
         var chosen = Defaults.WithPreset(BatteryPreset.Off).WithPortraitMode(true).WithPortraitDefault(true)
-            with { MsaaCleared = true, FillScreen = true };
+            with { MsaaCleared = true, ScreenFit = ScreenFit.FullScreen };
         chosen.Save(SettingsFile);
         Assert.Equal(chosen, PhoneGraphicsSettings.Load(SettingsFile));
         Assert.False(File.Exists(SettingsFile + ".partial"));
@@ -75,15 +76,14 @@ public sealed class PhoneGraphicsSettingsTests : IDisposable
     {
         File.WriteAllText(SettingsFile, """{"format":1,"resolution":"reduced","msaaCleared":true}""");
         Assert.True(PhoneGraphicsSettings.Load(SettingsFile) is
-            { Resolution: RenderResolution.Reduced, MsaaCleared: true, FillScreen: false });
+            { Resolution: RenderResolution.Reduced, MsaaCleared: true, ScreenFit: ScreenFit.SafeArea });
     }
 
     [Fact]
-    public void BatteryPresetKeepsFillScreen()
+    public void OlderFillScreenPreferenceMigratesToScreenFit()
     {
-        var filled = Off with { FillScreen = true };
-        Assert.Equal(BatteryPreset.Off, filled.Preset);
-        Assert.True(filled.WithPreset(BatteryPreset.Maximum).FillScreen);
+        File.WriteAllText(SettingsFile, """{"format":1,"fillScreen":true}""");
+        Assert.Equal(ScreenFit.FullScreen, PhoneGraphicsSettings.Load(SettingsFile).ScreenFit);
     }
 
     [Fact]
@@ -130,6 +130,100 @@ public sealed class PhoneGraphicsSettingsTests : IDisposable
     public void PortraitDefaultIsClearedOnLoadWhenPortraitModeIsOff()
     {
         File.WriteAllText(SettingsFile, "{\"resolution\":\"low\",\"portraitMode\":false,\"portraitDefault\":true}");
-        Assert.True(PhoneGraphicsSettings.Load(SettingsFile) is { PortraitMode: false, PortraitDefault: false, StartInPortrait: false });
+        Assert.True(PhoneGraphicsSettings.Load(SettingsFile) is { PortraitMode: false, PortraitDefault: false, StartInPortrait: false, ScreenFit: ScreenFit.SafeArea });
+    }
+
+    [Fact]
+    public void ScreenFitRoundTripsAndStaysIndependentOfBatteryPresets()
+    {
+        var full = Defaults with { ScreenFit = ScreenFit.FullScreen };
+        Assert.Equal(BatteryPreset.Maximum, full.Preset);
+        Assert.Equal(ScreenFit.FullScreen, full.WithPreset(BatteryPreset.Balanced).ScreenFit);
+        full.Save(SettingsFile);
+        Assert.Equal(full, PhoneGraphicsSettings.Load(SettingsFile));
+        Assert.Equal("fullscreen", JsonDocument.Parse(File.ReadAllText(SettingsFile)).RootElement.GetProperty("screenFit").GetString());
+
+        var safe = full with { ScreenFit = ScreenFit.SafeArea };
+        safe.Save(SettingsFile);
+        Assert.Equal(safe, PhoneGraphicsSettings.Load(SettingsFile));
+        Assert.Equal("safearea", JsonDocument.Parse(File.ReadAllText(SettingsFile)).RootElement.GetProperty("screenFit").GetString());
+    }
+
+    [Theory]
+    [InlineData("{\"resolution\":\"low\"}")]
+    [InlineData("{\"resolution\":\"low\",\"screenFit\":\"bogus\"}")]
+    [InlineData("{\"resolution\":\"low\",\"screenFit\":\"99\"}")]
+    [InlineData("{\"resolution\":\"low\",\"screenFit\":true}")]
+    public void MissingOrInvalidScreenFitDefaultsToSafeArea(string json)
+    {
+        File.WriteAllText(SettingsFile, json);
+        Assert.Equal(ScreenFit.SafeArea, PhoneGraphicsSettings.Load(SettingsFile).ScreenFit);
+    }
+
+    [Fact]
+    public void GameStartReloadsLauncherSettingsWhenMsaaAlreadyCleared()
+    {
+        var initial = Defaults with { MsaaCleared = true };
+        initial.Save(SettingsFile);
+
+        var updatedInLauncher = initial
+            .WithPreset(BatteryPreset.Balanced)
+            .WithPortraitMode(true)
+            .WithPortraitDefault(true) with { ScreenFit = ScreenFit.FullScreen };
+        updatedInLauncher.Save(SettingsFile);
+
+        int msaaClears = 0;
+        var effective = PhoneGraphicsSettings.PrepareForGameStart(SettingsFile, () => msaaClears++);
+
+        Assert.Equal(0, msaaClears);
+        Assert.Equal(updatedInLauncher, effective);
+        Assert.Equal(updatedInLauncher, PhoneGraphicsSettings.Load(SettingsFile));
+    }
+
+    [Fact]
+    public void GameStartReloadsLauncherSettingsAndClearsMsaaOnFirstPlay()
+    {
+        var updatedInLauncher = Defaults
+            .WithPreset(BatteryPreset.Off)
+            .WithPortraitMode(true)
+            .WithPortraitDefault(true) with { ScreenFit = ScreenFit.FullScreen };
+        updatedInLauncher.Save(SettingsFile);
+
+        int msaaClears = 0;
+        var effective = PhoneGraphicsSettings.PrepareForGameStart(SettingsFile, () => msaaClears++);
+
+        var expected = updatedInLauncher with { MsaaCleared = true };
+        Assert.Equal(1, msaaClears);
+        Assert.Equal(expected, effective);
+        Assert.Equal(expected, PhoneGraphicsSettings.Load(SettingsFile));
+    }
+
+    [Fact]
+    public void GameStartNormalizesNonDefaultPortraitModeWhileKeepingLauncherChanges()
+    {
+        var saved = Defaults.WithPortraitMode(true) with { MsaaCleared = true, ScreenFit = ScreenFit.FullScreen };
+        Assert.False(saved.StartInPortrait);
+        saved.Save(SettingsFile);
+
+        int msaaClears = 0;
+        var effective = PhoneGraphicsSettings.PrepareForGameStart(SettingsFile, () => msaaClears++);
+
+        var expected = saved.WithPortraitMode(false);
+        Assert.Equal(0, msaaClears);
+        Assert.Equal(expected, effective);
+        Assert.Equal(expected, PhoneGraphicsSettings.Load(SettingsFile));
+    }
+
+    [Fact]
+    public void GameStartCreatesMissingFileWithMsaaCleared()
+    {
+        int msaaClears = 0;
+        var effective = PhoneGraphicsSettings.PrepareForGameStart(SettingsFile, () => msaaClears++);
+
+        var expected = Defaults with { MsaaCleared = true };
+        Assert.Equal(1, msaaClears);
+        Assert.True(File.Exists(SettingsFile));
+        Assert.Equal(expected, effective);
+        Assert.Equal(expected, PhoneGraphicsSettings.Load(SettingsFile));
     }
 }

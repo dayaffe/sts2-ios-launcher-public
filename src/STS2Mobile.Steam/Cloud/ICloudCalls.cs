@@ -6,6 +6,8 @@ namespace STS2Mobile.Steam.Cloud;
 /// <summary>The Steam Cloud service calls <see cref="CloudClient"/> makes; tests stand in for Steam here.</summary>
 internal interface ICloudCalls
 {
+    uint CellId => 0;
+
     Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request)
         where TRequest : IExtensible, new()
         where TResult : IExtensible, new();
@@ -14,6 +16,8 @@ internal interface ICloudCalls
 /// <summary>The signed-in connection, which sends one request at a time.</summary>
 internal sealed class ConnectionCloudCalls(SteamConnection connection) : ICloudCalls
 {
+    public uint CellId => connection.Client.CellID ?? 0;
+
     public Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request)
         where TRequest : IExtensible, new()
         where TResult : IExtensible, new() => connection.SendCloudAsync<TRequest, TResult>(method, request);

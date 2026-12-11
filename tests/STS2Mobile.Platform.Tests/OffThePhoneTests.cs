@@ -22,6 +22,22 @@ public class OffThePhoneTests
     }
 
     [Fact]
+    public void TheAboutScreenHasNoVersionAndNoStorePrompt()
+    {
+        Assert.Null(AppAbout.Version());
+        Assert.False(AppAbout.RequestStorePage());
+        DeviceHaptics.Selection();
+        DeviceHaptics.PrimaryTap();
+        DeviceHaptics.LightTap();
+        DeviceHaptics.Success();
+        DeviceHaptics.Warning();
+        DeviceHaptics.Error();
+        Assert.Equal(DeviceAppearance.Unknown, DeviceAppearance.SystemStyle());
+        Assert.False(DeviceAppearance.IsSystemDark());
+        DeviceAppearance.SetOverride(LauncherAppearanceMode.Dark);
+    }
+
+    [Fact]
     public void ModImportRequestReachesTheBoundHostOnly()
     {
         ModImportRequests.Request();
@@ -30,4 +46,17 @@ public class OffThePhoneTests
         ModImportRequests.Request();
         Assert.Equal(1, presses);
     }
+
+    [Theory]
+    [InlineData(-25293, true)]  // errSecAuthFailed
+    [InlineData(-25291, true)]  // errSecNotAvailable
+    [InlineData(-50, true)]     // errSecParam
+    [InlineData(-26275, true)]  // errSecDecode
+    [InlineData(0, false)]      // errSecSuccess
+    [InlineData(-25308, false)] // errSecInteractionNotAllowed
+    [InlineData(-128, false)]   // errSecUserCanceled
+    [InlineData(-34018, false)] // errSecMissingEntitlement
+    [InlineData(-25299, false)] // errSecDuplicateItem
+    public void KeychainUnlockedFallbackOnlyAllowsNoPasscodeStatuses(int status, bool expected) =>
+        Assert.Equal(expected, AppleKeychain.IsPasscodeUnavailable(status));
 }

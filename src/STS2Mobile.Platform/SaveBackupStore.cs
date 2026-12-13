@@ -54,13 +54,15 @@ public sealed class SaveBackupStore
     public IReadOnlyList<SaveBackupEntry> List(string account)
     {
         ValidateAccount(account);
-        if (!Directory.Exists(BackupsRoot)) return [];
+        var backupsRoot = new DirectoryInfo(BackupsRoot);
+        if (!backupsRoot.Exists || IsLink(backupsRoot)) return [];
         var entries = new List<SaveBackupEntry>();
-        foreach (string directory in Directory.GetDirectories(BackupsRoot))
+        foreach (DirectoryInfo directory in backupsRoot.EnumerateDirectories())
         {
-            string id = Path.GetFileName(directory);
+            if (IsLink(directory)) continue;
+            string id = directory.Name;
             if (id.EndsWith(".partial", StringComparison.OrdinalIgnoreCase)) continue;
-            if (Inspect(directory, id, account) is { } entry) entries.Add(entry);
+            if (Inspect(directory.FullName, id, account) is { } entry) entries.Add(entry);
         }
         return entries
             .OrderByDescending(entry => entry.CreatedUtc)
@@ -75,8 +77,8 @@ public sealed class SaveBackupStore
     public SaveBackupEntry? CreateManualBackup(string account, DateTime utc)
     {
         ValidateAccount(account);
-        string savesDir = Path.Combine(_userRoot, SavesFolder, account);
-        if (!Directory.Exists(savesDir) || SummarizeAccountDirectory("check", utc, SaveBackupKind.Manual, savesDir) == null)
+        string? savesDir = TryGetRealDirectory(_userRoot, SavesFolder, account);
+        if (savesDir == null || SummarizeAccountDirectory("check", utc, SaveBackupKind.Manual, savesDir) == null)
             return null;
         string? backupId = CreateAccountBackup(account, savesDir, "-manual", utc);
         return backupId == null ? null : Inspect(Path.Combine(BackupsRoot, backupId), backupId, account);
@@ -94,6 +96,9 @@ public sealed class SaveBackupStore
             ?? throw new FileNotFoundException($"Save backup '{backupId}' was not found for this account.");
 
         string savesDir = Path.Combine(_userRoot, SavesFolder, account);
+        RecoverInterruptedRestore(savesDir);
+        if (entry.Kind == SaveBackupKind.BeforeModdedSync)
+            RecoverInterruptedRestore(Path.Combine(savesDir, ModdedDirectory));
         string? safetyId = CreateAccountBackup(account, savesDir, "-before-restore", utc);
         int restored;
         switch (entry.Kind)
@@ -102,21 +107,32 @@ public sealed class SaveBackupStore
                 restored = RestoreCloudSendBackup(backupDir, account, savesDir);
                 break;
             case SaveBackupKind.BeforeModdedSync:
-                restored = RestoreModdedBackup(backupDir, Path.Combine(savesDir, ModdedDirectory));
+            {
+                string moddedSource = TryGetRealDirectory(backupDir, SavesFolder, account, ModdedDirectory)
+                    ?? throw new FileNotFoundException($"Save backup '{backupId}' was not found for this account.");
+                restored = RestoreModdedBackup(moddedSource, Path.Combine(savesDir, ModdedDirectory));
                 break;
+            }
             case SaveBackupKind.Manual:
             case SaveBackupKind.BeforeSwitchToStable:
             case SaveBackupKind.BeforeSwitchToBeta:
             case SaveBackupKind.BeforeUnlockAll:
             case SaveBackupKind.BeforeRestore:
             case SaveBackupKind.BeforeImport:
-                restored = RestoreFullAccountDirectory(Path.Combine(backupDir, SavesFolder, account), savesDir);
+            {
+                string accountSource = TryGetRealDirectory(backupDir, SavesFolder, account)
+                    ?? throw new FileNotFoundException($"Save backup '{backupId}' was not found for this account.");
+                restored = RestoreFullAccountDirectory(accountSource, savesDir);
                 break;
+            }
             default:
-                string nested = Path.Combine(backupDir, SavesFolder, account);
-                string source = Directory.Exists(nested) ? nested : backupDir;
-                restored = RestoreFullAccountDirectory(source, savesDir, skipImportManifest: true);
+            {
+                string? sourceDir = ResolveAccountBackupSource(backupDir, account, out bool skipImportManifest);
+                if (sourceDir == null)
+                    throw new FileNotFoundException($"Save backup '{backupId}' was not found for this account.");
+                restored = RestoreFullAccountDirectory(sourceDir, savesDir, skipImportManifest);
                 break;
+            }
         }
         return new RestoreResult(backupId, safetyId, restored);
     }
@@ -125,8 +141,14 @@ public sealed class SaveBackupStore
     public void Delete(string backupId)
     {
         string backupDir = ResolveBackupDirectory(backupId);
-        if (!Directory.Exists(backupDir)) throw new FileNotFoundException($"Save backup '{backupId}' does not exist.");
-        Directory.Delete(backupDir, recursive: true);
+        var dirInfo = new DirectoryInfo(backupDir);
+        if (IsLink(dirInfo))
+        {
+            dirInfo.Delete(recursive: false);
+            return;
+        }
+        if (!dirInfo.Exists) throw new FileNotFoundException($"Save backup '{backupId}' does not exist.");
+        dirInfo.Delete(recursive: true);
     }
 
     public static string DescribeKind(SaveBackupKind kind) => kind switch
@@ -145,32 +167,47 @@ public sealed class SaveBackupStore
 
     private SaveBackupEntry? Inspect(string directory, string id, string account)
     {
+        var dirInfo = new DirectoryInfo(directory);
+        if (!dirInfo.Exists || IsLink(dirInfo)) return null;
         var (createdUtc, kind) = ParseName(id, directory);
         if (kind == SaveBackupKind.BeforeCloudSend)
         {
-            string manifestPath = Path.Combine(directory, "manifest.json");
-            string filesDir = Path.Combine(directory, "files");
-            if (!File.Exists(manifestPath) || !Directory.Exists(filesDir)) return null;
+            string? manifestPath = TryGetRealFile(directory, "manifest.json");
+            string? filesDir = TryGetRealDirectory(directory, "files");
+            if (manifestPath == null || filesDir == null) return null;
             if (!ManifestMatchesAccount(manifestPath, account)) return null;
             return SummarizeFiles(id, createdUtc, kind, filesDir, hasModded: false);
         }
         if (kind is SaveBackupKind.Manual or SaveBackupKind.BeforeSwitchToStable or SaveBackupKind.BeforeSwitchToBeta
             or SaveBackupKind.BeforeUnlockAll or SaveBackupKind.BeforeRestore or SaveBackupKind.BeforeImport)
         {
-            string accountDir = Path.Combine(directory, SavesFolder, account);
-            if (!Directory.Exists(accountDir)) return null;
+            string? accountDir = TryGetRealDirectory(directory, SavesFolder, account);
+            if (accountDir == null) return null;
             return SummarizeAccountDirectory(id, createdUtc, kind, accountDir);
         }
         if (kind == SaveBackupKind.BeforeModdedSync)
         {
-            return SummarizeFiles(id, createdUtc, kind, directory, hasModded: true);
+            string? moddedDir = TryGetRealDirectory(directory, SavesFolder, account, ModdedDirectory);
+            if (moddedDir == null) return null;
+            return SummarizeFiles(id, createdUtc, kind, moddedDir, hasModded: true);
         }
-        // BeforeCloudGet or Other: direct copy of steam/<account>/ with optional import-manifest.json
-        string importManifest = Path.Combine(directory, "import-manifest.json");
-        if (File.Exists(importManifest) && !ManifestMatchesAccount(importManifest, account)) return null;
-        if (Directory.Exists(Path.Combine(directory, SavesFolder, account)))
-            return SummarizeAccountDirectory(id, createdUtc, kind, Path.Combine(directory, SavesFolder, account));
-        return SummarizeAccountDirectory(id, createdUtc, kind, directory);
+        string? accountSource = ResolveAccountBackupSource(directory, account, out _);
+        return accountSource == null ? null : SummarizeAccountDirectory(id, createdUtc, kind, accountSource);
+    }
+
+    private static string? ResolveAccountBackupSource(string directory, string account, out bool skipImportManifest)
+    {
+        skipImportManifest = false;
+        string importManifestPath = Path.Combine(directory, "import-manifest.json");
+        if (IsLink(new FileInfo(importManifestPath))) return null;
+        string? importManifest = TryGetRealFile(directory, "import-manifest.json");
+        if (importManifest != null && !ManifestMatchesAccount(importManifest, account)) return null;
+        string steamPath = Path.Combine(directory, SavesFolder);
+        if (Directory.Exists(steamPath) || IsLink(new DirectoryInfo(steamPath)))
+            return TryGetRealDirectory(directory, SavesFolder, account);
+        if (importManifest == null) return null;
+        skipImportManifest = true;
+        return directory;
     }
 
     private static SaveBackupEntry? SummarizeAccountDirectory(string id, DateTime createdUtc, SaveBackupKind kind, string accountDir)
@@ -178,9 +215,9 @@ public sealed class SaveBackupStore
         var names = new List<string>();
         long bytes = 0;
         bool hasModded = false;
-        foreach (string file in Directory.EnumerateFiles(accountDir, "*", SearchOption.AllDirectories))
+        foreach (FileInfo file in EnumerateRegularFiles(accountDir))
         {
-            string rel = Path.GetRelativePath(accountDir, file).Replace(Path.DirectorySeparatorChar, '/');
+            string rel = Path.GetRelativePath(accountDir, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
             if (rel == "import-manifest.json") continue;
             if (rel.StartsWith(ModdedDirectory + "/", StringComparison.OrdinalIgnoreCase))
             {
@@ -189,7 +226,7 @@ public sealed class SaveBackupStore
             }
             if (!SaveImportStore.IsImportable(rel)) continue;
             names.Add(rel);
-            bytes += new FileInfo(file).Length;
+            bytes += file.Length;
         }
         if (names.Count == 0 && !hasModded) return null;
         var (profiles, runs) = SaveImportStore.Describe(names);
@@ -200,12 +237,12 @@ public sealed class SaveBackupStore
     {
         var names = new List<string>();
         long bytes = 0;
-        foreach (string file in Directory.EnumerateFiles(rootDir, "*", SearchOption.AllDirectories))
+        foreach (FileInfo file in EnumerateRegularFiles(rootDir))
         {
-            string rel = Path.GetRelativePath(rootDir, file).Replace(Path.DirectorySeparatorChar, '/');
+            string rel = Path.GetRelativePath(rootDir, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
             if (!SaveImportStore.IsImportable(rel)) continue;
             names.Add(rel);
-            bytes += new FileInfo(file).Length;
+            bytes += file.Length;
         }
         if (names.Count == 0) return null;
         var (profiles, runs) = SaveImportStore.Describe(names);
@@ -270,12 +307,12 @@ public sealed class SaveBackupStore
 
     private string? CreateAccountBackup(string account, string savesDir, string tag, DateTime utc)
     {
-        if (!Directory.Exists(savesDir) || !Directory.EnumerateFiles(savesDir, "*", SearchOption.AllDirectories).Any())
+        if (!EnumerateRegularFiles(savesDir).Any())
             return null;
         string name = utc.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture) + tag;
         string target = SaveImportStore.UniqueDirectory(Path.Combine(BackupsRoot, name));
         string partial = target + ".partial";
-        if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
+        DeleteDirectoryOrLink(partial);
         Directory.CreateDirectory(BackupsRoot);
         try
         {
@@ -285,33 +322,35 @@ public sealed class SaveBackupStore
         }
         catch
         {
-            if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
+            DeleteDirectoryOrLink(partial);
             throw;
         }
     }
 
     private static int RestoreFullAccountDirectory(string sourceDir, string targetSavesDir, bool skipImportManifest = false)
     {
-        if (!Directory.Exists(sourceDir)) throw new DirectoryNotFoundException("Backup folder is missing.");
-        // Preserve current device settings before replacing the account directory.
-        var keptSettings = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (string deviceFile in DeviceFiles)
-        {
-            string existing = Path.Combine(targetSavesDir, deviceFile);
-            if (File.Exists(existing)) keptSettings[deviceFile] = File.ReadAllBytes(existing);
-        }
+        var sourceInfo = new DirectoryInfo(sourceDir);
+        if (!sourceInfo.Exists || IsLink(sourceInfo)) throw new DirectoryNotFoundException("Backup folder is missing.");
 
         return RestoreStagedDirectory(targetSavesDir, staging =>
         {
-            int count = 0;
-            foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+            // Preserve current device settings after any interrupted restore has been recovered.
+            var keptSettings = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (string deviceFile in DeviceFiles)
             {
-                string rel = Path.GetRelativePath(sourceDir, file).Replace(Path.DirectorySeparatorChar, '/');
+                string? existing = TryGetRealFile(targetSavesDir, deviceFile);
+                if (existing != null) keptSettings[deviceFile] = File.ReadAllBytes(existing);
+            }
+
+            int count = 0;
+            foreach (FileInfo file in EnumerateRegularFiles(sourceDir))
+            {
+                string rel = Path.GetRelativePath(sourceDir, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
                 if (skipImportManifest && rel == "import-manifest.json") continue;
                 string dest = Path.Combine(staging, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                File.Copy(file, dest);
-                File.SetLastWriteTimeUtc(dest, File.GetLastWriteTimeUtc(file));
+                File.Copy(file.FullName, dest);
+                File.SetLastWriteTimeUtc(dest, file.LastWriteTimeUtc);
                 if (SaveImportStore.IsImportable(rel)) count++;
             }
             foreach (var (deviceFile, bytes) in keptSettings)
@@ -320,26 +359,32 @@ public sealed class SaveBackupStore
         });
     }
 
-    private static int RestoreModdedBackup(string sourceDir, string targetModdedDir) =>
-        RestoreStagedDirectory(targetModdedDir, staging =>
+    private static int RestoreModdedBackup(string sourceDir, string targetModdedDir)
+    {
+        var sourceInfo = new DirectoryInfo(sourceDir);
+        if (!sourceInfo.Exists || IsLink(sourceInfo)) throw new DirectoryNotFoundException("Backup folder is missing.");
+        return RestoreStagedDirectory(targetModdedDir, staging =>
         {
             int count = 0;
-            foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+            foreach (FileInfo file in EnumerateRegularFiles(sourceDir))
             {
-                string rel = Path.GetRelativePath(sourceDir, file).Replace(Path.DirectorySeparatorChar, '/');
+                string rel = Path.GetRelativePath(sourceDir, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
                 string dest = Path.Combine(staging, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                File.Copy(file, dest);
-                File.SetLastWriteTimeUtc(dest, File.GetLastWriteTimeUtc(file));
+                File.Copy(file.FullName, dest);
+                File.SetLastWriteTimeUtc(dest, file.LastWriteTimeUtc);
                 count++;
             }
             return count;
         });
+    }
 
     private static int RestoreCloudSendBackup(string backupDir, string account, string targetSavesDir)
     {
-        string manifestPath = Path.Combine(backupDir, "manifest.json");
-        string filesDir = Path.Combine(backupDir, "files");
+        string manifestPath = TryGetRealFile(backupDir, "manifest.json")
+            ?? throw new InvalidDataException("Backup manifest is missing.");
+        string filesDir = TryGetRealDirectory(backupDir, "files")
+            ?? throw new InvalidDataException("Backup files folder is missing.");
         using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
         JsonElement root = doc.RootElement;
         if (root.GetProperty("account").GetString() != account)
@@ -352,8 +397,8 @@ public sealed class SaveBackupStore
             string name = entry.GetProperty("name").GetString() ?? "";
             if (!SaveImportStore.IsImportable(name))
                 throw new InvalidDataException("Backup manifest contains an invalid save path: " + name);
-            string source = Path.Combine(filesDir, name);
-            if (!File.Exists(source))
+            string? source = TryGetRealFile(filesDir, name);
+            if (source == null)
                 throw new InvalidDataException("Backup file is missing: " + name);
             byte[] content = File.ReadAllBytes(source);
             if (content.LongLength != entry.GetProperty("size").GetInt64() ||
@@ -363,10 +408,10 @@ public sealed class SaveBackupStore
             verified.Add((name, content, time));
         }
 
-        bool syncModded = Directory.Exists(Path.Combine(targetSavesDir, ModdedDirectory));
         return RestoreStagedDirectory(targetSavesDir, staging =>
         {
-            if (Directory.Exists(targetSavesDir)) CopyTree(targetSavesDir, staging);
+            bool syncModded = TryGetRealDirectory(targetSavesDir, ModdedDirectory) != null;
+            if (TryGetRealDirectory(targetSavesDir) != null) CopyTree(targetSavesDir, staging);
             if (syncModded) Directory.CreateDirectory(Path.Combine(staging, ModdedDirectory));
             foreach (var (name, content, unixTime) in verified)
             {
@@ -386,14 +431,33 @@ public sealed class SaveBackupStore
         });
     }
 
+    internal static bool RecoverInterruptedRestore(string targetDir)
+    {
+        string previous = targetDir + ".restore-previous";
+        var previousInfo = new DirectoryInfo(previous);
+        if (IsLink(previousInfo))
+        {
+            previousInfo.Delete(recursive: false);
+            return false;
+        }
+        if (!previousInfo.Exists) return false;
+        if (!Directory.Exists(targetDir) && !File.Exists(targetDir) && !IsLink(new DirectoryInfo(targetDir)))
+        {
+            Directory.Move(previous, targetDir);
+            return true;
+        }
+        previousInfo.Delete(recursive: true);
+        return false;
+    }
+
     internal static int RestoreStagedDirectory(string targetDir, Func<string, int> populateStaging, Action? beforeSwap = null)
     {
         string parent = Path.GetDirectoryName(targetDir)!;
         Directory.CreateDirectory(parent);
         string staging = targetDir + ".restore-staging";
         string previous = targetDir + ".restore-previous";
-        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
-        if (Directory.Exists(previous)) Directory.Delete(previous, recursive: true);
+        DeleteDirectoryOrLink(staging);
+        RecoverInterruptedRestore(targetDir);
 
         try
         {
@@ -412,12 +476,12 @@ public sealed class SaveBackupStore
                     Directory.Move(previous, targetDir);
                 throw;
             }
-            if (Directory.Exists(previous)) Directory.Delete(previous, recursive: true);
+            DeleteDirectoryOrLink(previous);
             return count;
         }
         finally
         {
-            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+            DeleteDirectoryOrLink(staging);
         }
     }
 
@@ -427,13 +491,66 @@ public sealed class SaveBackupStore
 
     private static void CopyTree(string from, string to)
     {
-        foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        foreach (FileInfo file in EnumerateRegularFiles(from))
         {
-            string target = Path.Combine(to, Path.GetRelativePath(from, file));
+            string target = Path.Combine(to, Path.GetRelativePath(from, file.FullName));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target);
-            File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(file));
+            File.Copy(file.FullName, target);
+            File.SetLastWriteTimeUtc(target, file.LastWriteTimeUtc);
         }
+    }
+
+    internal static bool IsLink(FileSystemInfo item) =>
+        item.LinkTarget != null || (item.Exists && item.Attributes.HasFlag(FileAttributes.ReparsePoint));
+
+    internal static IEnumerable<FileInfo> EnumerateRegularFiles(string rootPath)
+    {
+        var root = new DirectoryInfo(rootPath);
+        if (!root.Exists || IsLink(root)) yield break;
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            DirectoryInfo current = pending.Pop();
+            foreach (FileSystemInfo item in current.EnumerateFileSystemInfos())
+            {
+                if (IsLink(item)) continue;
+                if (item is DirectoryInfo dir) pending.Push(dir);
+                else if (item is FileInfo file) yield return file;
+            }
+        }
+    }
+
+    internal static string? TryGetRealDirectory(string root, params string[] segments)
+    {
+        string current = root;
+        var info = new DirectoryInfo(current);
+        if (!info.Exists || IsLink(info)) return null;
+        foreach (string segment in segments)
+        {
+            current = Path.Combine(current, segment);
+            info = new DirectoryInfo(current);
+            if (!info.Exists || IsLink(info)) return null;
+        }
+        return current;
+    }
+
+    internal static string? TryGetRealFile(string root, string relativePath)
+    {
+        string[] parts = relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return null;
+        string? parent = TryGetRealDirectory(root, parts[..^1]);
+        if (parent == null) return null;
+        string path = Path.Combine(parent, parts[^1]);
+        var file = new FileInfo(path);
+        return file.Exists && !IsLink(file) ? path : null;
+    }
+
+    internal static void DeleteDirectoryOrLink(string path)
+    {
+        var dir = new DirectoryInfo(path);
+        if (IsLink(dir)) dir.Delete(recursive: false);
+        else if (dir.Exists) dir.Delete(recursive: true);
     }
 
     private string ResolveBackupDirectory(string backupId)

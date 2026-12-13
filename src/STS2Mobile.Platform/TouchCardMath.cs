@@ -7,7 +7,7 @@ namespace STS2Mobile.Platform;
 public static class TouchCardMath
 {
     public const float TapSlop = 32f;
-    public const double TapSeconds = 0.45;
+    public const double TapSeconds = 0.5;
     public const double LongPressSeconds = 0.5;
 
     public static bool IsTap(float movedCanvasUnits, double heldSeconds) =>

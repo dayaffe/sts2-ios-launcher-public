@@ -71,7 +71,7 @@ static UIFont *STS2HeadingFont(CGFloat size) {
 
 @end
 
-// Step node circle whose CALayer border re-resolves cleanly across Light and Dark trait changes.
+// Step node circle whose CALayer border colour is resolved again when Light or Dark changes.
 @interface STS2StepDotView : UIView
 @property(strong, nonatomic) UIColor *ringColor;
 @end
@@ -96,7 +96,7 @@ static UIFont *STS2HeadingFont(CGFloat size) {
 
 @end
 
-// Crisp white checkmark drawn inside a completed step node to match ClimbRail.cs.
+// White checkmark drawn inside a completed step node, as in ClimbRail.cs.
 @interface STS2CheckmarkView : UIView
 @property(nonatomic) CGFloat unit;
 @end
@@ -195,7 +195,7 @@ static UIWindow *STS2KeyWindow(void) {
 	_title.textColor = UIColor.labelColor;
 	_title.numberOfLines = 0;
 
-	// Borderless inset grouped card matching iOS Settings and LauncherControls.Section.
+	// The steps card, drawn like the cards of LauncherControls.Section.
 	UIView *stepsCard = [[UIView alloc] init];
 	stepsCard.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
 	stepsCard.layer.cornerRadius = 32.0 * unit;
@@ -422,7 +422,7 @@ static UIWindow *STS2KeyWindow(void) {
 - (void)close {
 	// Nothing in the app is open at this point of setup. iOS has no call for this; the player opens the app from the Home Screen.
 	NSLog(@"Closing the app from the setup screen.");
-	// exit(0) runs the engine's static destructors with its threads still going, and on the phone one ended in std::terminate.
+	// exit(0) runs the engine's static destructors with its threads still going, and one can end in std::terminate.
 	fflush(NULL);
 	_exit(0);
 }

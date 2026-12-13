@@ -2,7 +2,7 @@ namespace STS2Mobile.Platform;
 
 public static class GameNetworkPolicy
 {
-    // Kept separate from the Steam-only service policy.
+    // The game's own requests also reach Mega Crit, which the launcher's Steam policy must not allow.
     private static readonly string[] Roots = ["megacrit.com", "steampowered.com", "steamcommunity.com", "steamcontent.com", "steamstatic.com"];
 
     public static bool IsAllowed(Uri? uri) =>

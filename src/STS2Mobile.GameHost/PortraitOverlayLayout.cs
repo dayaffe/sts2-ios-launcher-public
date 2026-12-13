@@ -42,6 +42,10 @@ internal sealed class PortraitOverlayLayout
     private const float GameOverButtonBottom = 112f;
     private const float GameOverButtonGap = 24f;
     private const int GameOverButtonFont = 56;
+    private const float GameOverSummaryMargin = 48f;
+    private const float GameOverSummaryMaxScale = 1.7f;
+    private const float GameOverSummaryGap = 24f;
+    private const float GameOverQuoteScale = 1.35f;
 
     public static readonly HashSet<string> WatchedTypeNames = new(StringComparer.Ordinal)
     {
@@ -106,21 +110,27 @@ internal sealed class PortraitOverlayLayout
     }
 
     /// <summary>
-    /// The death quote is one unwrapped line centred on the banner, as wide as its text: a long quote runs off both sides of the
-    /// portrait screen. It wraps inside the screen width instead.
+    /// The death quote is one unwrapped line centred on the banner, as wide as its text, at about 8 points: a long quote runs
+    /// off both sides of the portrait screen. It is drawn larger and wraps inside the screen width instead.
     /// </summary>
     private void LayoutGameOver(Control screen, Vector2 canvas)
     {
         LayoutGameOverButtons(screen);
-        if (screen.FindChild("DeathQuoteLabel", recursive: true, owned: false) is not RichTextLabel quote) return;
-        Capture(quote);
-        _wrapModes.TryAdd(quote.GetInstanceId(), quote.AutowrapMode);
-        float parentScale = quote.GetParent() is Control p ? Math.Max(p.GetGlobalTransformWithCanvas().Scale.X, 0.01f) : 1f;
-        float half = (canvas.X / 2f - QuoteMargin) / parentScale;
-        quote.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        quote.OffsetLeft = -half;
-        quote.OffsetRight = half;
-        if (_logged.Add(screen.GetInstanceId())) GD.Print($"Portrait overlay: game over quote wraps at {2f * half:F0}.");
+        _gameOvers.Add(screen.GetInstanceId());
+        if (screen.FindChild("DeathQuoteLabel", recursive: true, owned: false) is RichTextLabel quote)
+        {
+            Capture(quote);
+            _wrapModes.TryAdd(quote.GetInstanceId(), quote.AutowrapMode);
+            float parentScale = quote.GetParent() is Control p ? Math.Max(p.GetGlobalTransformWithCanvas().Scale.X, 0.01f) : 1f;
+            float half = (canvas.X / 2f - QuoteMargin) / (parentScale * GameOverQuoteScale);
+            quote.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            quote.OffsetLeft = -half;
+            quote.OffsetRight = half;
+            quote.PivotOffset = new Vector2(half, 0f);
+            quote.Scale = new Vector2(GameOverQuoteScale, GameOverQuoteScale);
+            if (_logged.Add(screen.GetInstanceId())) GD.Print($"Portrait overlay: game over quote wraps at {2f * half:F0}.");
+        }
+        FitGameOverSummary(screen, canvas);
     }
 
     /// <summary>
@@ -159,6 +169,51 @@ internal sealed class PortraitOverlayLayout
         }
     }
 
+    /// <summary>
+    /// The run summary (score lines, badges, unlock progress and discoveries) keeps its desktop size, about two thirds of the
+    /// portrait width with 8 point text, centred just under the death quote. It moves into the band between the quote and the
+    /// buttons and grows to the screen width or that band's height. Its container resets the summary's own scale whenever it
+    /// sorts, so the centring container around it is moved and scaled instead, and every frame, because the summary's size
+    /// changes as its lines and discoveries appear.
+    /// </summary>
+    private void FitGameOverSummary(Control screen, Vector2 canvas) =>
+        FitGameOverSummary(screen, canvas.X - 2f * GameOverSummaryMargin,
+            canvas.Y - GameOverButtonBottom - 2f * GameOverButtonHeight - GameOverButtonGap - GameOverSummaryMargin,
+            GameOverSummaryMaxScale, GameOverSummaryGap, _gameOverCentreY, c => Capture(c));
+
+    /// <summary>
+    /// Moves the run summary into the band from under the death quote (<paramref name="quoteGap"/> below it) to
+    /// <paramref name="bandBottom"/>, scaled up to <paramref name="maxScale"/> within <paramref name="maxWidth"/> and that band.
+    /// </summary>
+    internal static void FitGameOverSummary(Control screen, float maxWidth, float bandBottom, float maxScale, float quoteGap,
+        Dictionary<ulong, float> centreYs, Action<Control> capture)
+    {
+        // The summary's own box has 250-unit side margins; its content box is what is drawn.
+        if (screen.GetNodeOrNull<Control>("%RunSummaryContainer") is not { } summary || summary.GetNodeOrNull<Control>("Container") is not { } content ||
+            content.Size.X < 2f || content.Size.Y < 2f || summary.GetParent() is not Control centre || centre.GetParent() is not Control outer) return;
+        capture(centre);
+        ulong id = centre.GetInstanceId();
+        if (!centreYs.TryGetValue(id, out float gameY)) centreYs[id] = gameY = centre.Position.Y;
+        float outerScale = Math.Max(outer.GetGlobalTransformWithCanvas().Scale.X, 0.01f);
+        float outerTop = outer.GetGlobalTransformWithCanvas().Origin.Y;
+        Vector2 contentCentre = summary.Position + content.Position + content.Size / 2f;
+        float width = content.Size.X * outerScale;
+        float height = content.Size.Y * outerScale;
+        float gameCentreY = outerTop + (gameY + contentCentre.Y) * outerScale;
+        float bandTop = gameCentreY - height / 2f;
+        if (screen.FindChild("DeathQuoteLabel", recursive: true, owned: false) is RichTextLabel { } quote && quote.IsVisibleInTree())
+            bandTop = Math.Max(bandTop, quote.GetGlobalRect().Position.Y + quote.GetContentHeight() * quote.GetGlobalTransformWithCanvas().Scale.Y + quoteGap);
+        float scale = Math.Min(maxScale, maxWidth / width);
+        if (bandBottom > bandTop) scale = Math.Min(scale, (bandBottom - bandTop) / height);
+        scale = Math.Max(scale, 1f);
+        float centreY = bandTop + height * scale / 2f;
+        Vector2 position = new(centre.Position.X, gameY + (centreY - gameCentreY) / outerScale);
+        Vector2 pivot = contentCentre;
+        if (centre.Position.DistanceSquaredTo(position) > 0.25f) centre.Position = position;
+        if (centre.PivotOffset != pivot) centre.PivotOffset = pivot;
+        if (Math.Abs(centre.Scale.X - scale) > 0.001f) centre.Scale = new Vector2(scale, scale);
+    }
+
     private void RestoreGameOverButtons()
     {
         foreach ((ulong id, GameOverButton state) in _gameOverButtons)
@@ -179,6 +234,8 @@ internal sealed class PortraitOverlayLayout
     private readonly HashSet<ulong> _previewRows = new();
     private readonly HashSet<ulong> _ancientBgs = new();
     private readonly HashSet<ulong> _peekButtons = new();
+    private readonly HashSet<ulong> _gameOvers = new();
+    private readonly Dictionary<ulong, float> _gameOverCentreY = new();
     private const string PeekButtonTypeName = "MegaCrit.Sts2.Core.Nodes.Combat.NPeekButton";
     private const string CardSelectionNamespace = "MegaCrit.Sts2.Core.Nodes.Screens.CardSelection";
     private const float PeekSideMargin = 32f;
@@ -191,7 +248,7 @@ internal sealed class PortraitOverlayLayout
     {
         if (node is not Control control) return;
         Type type = control.GetType();
-        if (type.Namespace == FtueNamespace && type.FullName != MapFtueTypeName && IsFtueRoot(type))
+        if (type.Namespace == FtueNamespace && type.FullName != MapFtueTypeName && LandscapeFtueLayout.IsFtueRoot(type))
             _ftues.Add(control.GetInstanceId());
         else if (type.FullName == AncientBgTypeName)
             _ancientBgs.Add(control.GetInstanceId());
@@ -203,15 +260,8 @@ internal sealed class PortraitOverlayLayout
             TrackChoice(control, type.FullName);
     }
 
-    private static bool IsFtueRoot(Type type)
-    {
-        for (Type? t = type; t != null; t = t.BaseType)
-            if (t.Name == "NFtue") return true;
-        return false;
-    }
-
     /// <summary>Per frame: popups and previews are placed by the game as they open, so they are kept in each frame.</summary>
-    public void OnProcessFrame(Window root)
+    public void OnProcessFrame(Window root, float relicBandHeight = PortraitBands.RelicBandHeight)
     {
         Vector2 canvas = root.GetVisibleRect().Size;
         foreach (ulong id in _ftues)
@@ -225,29 +275,34 @@ internal sealed class PortraitOverlayLayout
                 CentreAncientArt(bg, canvas);
         foreach (ulong id in _peekButtons)
             if (GodotObject.InstanceFromId(id) is Control peek && GodotObject.IsInstanceValid(peek) && peek.IsInsideTree())
-                PlacePeekButton(peek);
-        UpdateChoices(canvas);
+                PlacePeekButton(peek, canvas);
+        foreach (ulong id in _gameOvers)
+            if (GodotObject.InstanceFromId(id) is Control gameOver && GodotObject.IsInstanceValid(gameOver) && gameOver.IsVisibleInTree())
+                FitGameOverSummary(gameOver, canvas);
+        UpdateChoices(canvas, relicBandHeight);
     }
 
     /// <summary>
     /// Every card choice screen shown in a fight has a peek button (to look at the fight behind it) at the left middle, which in
-    /// portrait sits on the first card: a touch there hit the button and the card did not pick. In portrait it moves to
+    /// portrait sits on the first card: a touch there would hit the button and the card would not pick. In portrait it moves to
     /// the bottom left corner, under the cards' row and beside the screen's own prompt. The hand's select mode keeps its own,
     /// which is over the player, not over cards.
     /// </summary>
-    private void PlacePeekButton(Control peek)
+    private void PlacePeekButton(Control peek, Vector2 canvas)
     {
         if (peek.GetParent()?.GetType().Namespace != CardSelectionNamespace) return;
         Capture(peek);
         float size = peek.OffsetRight - peek.OffsetLeft;
         if (size < 1f) size = 128f;
-        if (peek.AnchorTop == 1f && Math.Abs(peek.OffsetBottom + PeekBottomMargin) < 0.5f) return;
+        float safeBottom = PortraitBetweenLayout.SafeCanvasBottom(peek, canvas.Y);
+        float bottomMargin = PhoneActionPlacement.BottomSafeLimit(canvas.Y, safeBottom, extraMargin: 36f, minFloor: PeekBottomMargin);
+        if (peek.AnchorTop == 1f && Math.Abs(peek.OffsetBottom + bottomMargin) < 0.5f) return;
         peek.AnchorLeft = peek.AnchorRight = 0f;
         peek.AnchorTop = peek.AnchorBottom = 1f;
         peek.OffsetLeft = PeekSideMargin;
         peek.OffsetRight = PeekSideMargin + size;
-        peek.OffsetBottom = -PeekBottomMargin;
-        peek.OffsetTop = -PeekBottomMargin - size;
+        peek.OffsetBottom = -bottomMargin;
+        peek.OffsetTop = -bottomMargin - size;
         if (_logged.Add(peek.GetInstanceId())) GD.Print($"Portrait overlay: peek button of {peek.GetParent()!.GetType().Name} moved to the bottom left.");
     }
 
@@ -291,8 +346,6 @@ internal sealed class PortraitOverlayLayout
         float fit = (canvas.X - 2f * PreviewMargin) / row.Size.X;
         if (row.Scale.X > fit + 0.001f) row.Scale = new Vector2(fit, fit);
     }
-
-    // ---- Crystal Sphere -------------------------------------------------------------------------------------------------
 
     private const float TopBarRowHeight = PortraitBands.TopBarHeight;
     private const float SphereRadius = 430f;
@@ -344,11 +397,10 @@ internal sealed class PortraitOverlayLayout
         if (_logged.Add(screen.GetInstanceId())) GD.Print($"Portrait overlay: crystal sphere laid out (sphere centre y {sphereY:F0}).");
     }
 
-    // ---- Choices sized for a finger ---------------------------------------------------------------------------------------
-
     private const string AlternativeButtonTypeName = CardSelectionNamespace + ".NCardRewardAlternativeButton";
     private const string SkipButtonTypeName = CardSelectionNamespace + ".NChoiceSelectionSkipButton";
-    private const string ChooseCardTypeName = CardSelectionNamespace + ".NChooseACardSelectionScreen";
+    internal const string ChooseCardTypeName = CardSelectionNamespace + ".NChooseACardSelectionScreen";
+    internal const string ChooseBundleTypeName = CardSelectionNamespace + ".NChooseABundleSelectionScreen";
     private const string ChooseRelicTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.NChooseARelicSelection";
     private const string PotionPopupTypeName = "MegaCrit.Sts2.Core.Nodes.Potions.NPotionPopup";
     private const string UpgradeTickboxTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.InspectScreens.NUpgradePreviewTickbox";
@@ -365,12 +417,13 @@ internal sealed class PortraitOverlayLayout
     // Choose a card: the card reward's own portrait numbers (PortraitBetweenLayout), so both screens read alike.
     private const float ChoiceCardWidth = 300f;
     private const float ChoiceCardHeight = 422f;
-    private const float ChoiceCardGapX = 48f;
-    private const float ChoiceCardGapY = 40f;
-    private const float ChoiceMaxCardScale = 1.5f;
     private const float ChoiceHolderScale = 0.8f;
     private const float ChoiceBannerBottom = 172f;
     private const float ChoiceCardRowSpacing = 340f;
+    private const float BundleWidth = 400f;
+    private const float BundleHeight = 560f;
+    // CardBundle Hitbox spans y=-307..+253 around origin (visual centre at -27).
+    private const float BundleOriginOffsetY = 27f;
     private const float PeekSize = 128f;
 
     // The relic choice: 68 unit holders drawn at twice their size about their middle, 200 units apart.
@@ -383,9 +436,6 @@ internal sealed class PortraitOverlayLayout
     private const float PotionPopupGap = 12f;
     private const float PotionPopupMaxScale = 1.6f;
     private const float InspectTickboxRaise = 10f;
-    // The View Upgrades tickbox of the deck and the deck's select screens: its bottom stands this far above the screen's bottom
-    // edge, clear of the screen's bottom text.
-    private const float ViewUpgradesBottom = 70f;
 
     private sealed class ChoiceButton(PortraitControlSnapshot snapshot, Vector2 minSize, Vector2 pivot)
     {
@@ -402,9 +452,12 @@ internal sealed class PortraitOverlayLayout
     private readonly HashSet<ulong> _choiceButtonIds = new();
     private readonly Dictionary<ulong, ChoiceButton> _choiceButtons = new();
     private readonly HashSet<ulong> _chooseCardScreens = new();
+    private readonly HashSet<ulong> _chooseBundleScreens = new();
     private readonly HashSet<ulong> _chooseRelicScreens = new();
     private readonly Dictionary<ulong, (Vector2 Centre, float Width)> _buttonRows = new();
     private readonly Dictionary<ulong, List<ulong>> _cardOrders = new();
+    private readonly Dictionary<ulong, List<ulong>> _bundleOrders = new();
+    private readonly Dictionary<ulong, Vector2> _bundleOriginalPositions = new();
     private readonly Dictionary<ulong, bool> _besidePeek = new();
     private readonly HashSet<ulong> _choiceSnapshots = new();
     private readonly HashSet<ulong> _potionPopups = new();
@@ -474,6 +527,9 @@ internal sealed class PortraitOverlayLayout
             case ChooseCardTypeName:
                 _chooseCardScreens.Add(id);
                 break;
+            case ChooseBundleTypeName:
+                _chooseBundleScreens.Add(id);
+                break;
             case ChooseRelicTypeName:
                 _chooseRelicScreens.Add(id);
                 break;
@@ -499,7 +555,7 @@ internal sealed class PortraitOverlayLayout
         try
         {
             Vector2 canvas = CanvasOf(control);
-            if (typeName is ChooseCardTypeName or ChooseRelicTypeName) LayoutChoiceScreen(control, canvas);
+            if (typeName is ChooseCardTypeName or ChooseBundleTypeName or ChooseRelicTypeName) LayoutChoiceScreen(control, canvas);
             else GrowChoiceButton(control, canvas);
         }
         catch (Exception error)
@@ -508,13 +564,15 @@ internal sealed class PortraitOverlayLayout
         }
     }
 
-    private void UpdateChoices(Vector2 canvas)
+    private void UpdateChoices(Vector2 canvas, float relicBandHeight)
     {
         if (_choicesFailed) return;
         try
         {
             foreach (ulong id in _chooseCardScreens)
-                if (Live(id) is { } screen) LayoutChooseCard(screen, canvas);
+                if (Live(id) is { } screen) LayoutChooseCard(screen, canvas, relicBandHeight);
+            foreach (ulong id in _chooseBundleScreens)
+                if (Live(id) is { } screen) LayoutChooseBundle(screen, canvas, relicBandHeight);
             foreach (ulong id in _chooseRelicScreens)
                 if (Live(id) is { } screen) LayoutChooseRelic(screen, canvas);
             foreach (ulong id in _choiceButtonIds)
@@ -524,7 +582,7 @@ internal sealed class PortraitOverlayLayout
             foreach (ulong id in _inspectTickboxes)
                 if (Live(id) is { } tickbox) GrowInspectTickbox(tickbox);
             foreach (ulong id in _viewUpgrades)
-                if (Live(id) is { } box) GrowViewUpgrades(box);
+                if (Live(id) is { } box) GrowViewUpgrades(box, canvas);
             foreach (ulong id in _gridConfirms)
                 if (Live(id) is { } confirm) GrowGridConfirm(confirm);
         }
@@ -577,8 +635,6 @@ internal sealed class PortraitOverlayLayout
         _choiceSnapshots.Add(control.GetInstanceId());
         return Capture(control);
     }
-
-    // ---- Choose and Skip ---------------------------------------------------------------------------------------------------
 
     /// <summary>
     /// The Choose and Skip buttons (the card reward's alternatives, the other choice screens' Skip and the Choose button the
@@ -673,22 +729,32 @@ internal sealed class PortraitOverlayLayout
             SetButtonLabel(label, state.LabelMaxFont, state.LabelLeft, state.LabelRight);
     }
 
-    // ---- Choose a card and choose a relic --------------------------------------------------------------------------------
-
     private void LayoutChoiceScreen(Control screen, Vector2 canvas)
     {
         string? typeName = screen.GetType().FullName;
-        if (typeName == ChooseCardTypeName) LayoutChooseCard(screen, canvas);
-        else if (typeName == ChooseRelicTypeName) LayoutChooseRelic(screen, canvas);
+        if (typeName == ChooseCardTypeName)
+        {
+            Window? root = screen.IsInsideTree() ? screen.GetWindow() : (Engine.GetMainLoop() as SceneTree)?.Root;
+            LayoutChooseCard(screen, canvas, PortraitLayout.ActiveRelicBandHeight(root));
+        }
+        else if (typeName == ChooseBundleTypeName)
+        {
+            Window? root = screen.IsInsideTree() ? screen.GetWindow() : (Engine.GetMainLoop() as SceneTree)?.Root;
+            LayoutChooseBundle(screen, canvas, PortraitLayout.ActiveRelicBandHeight(root));
+        }
+        else if (typeName == ChooseRelicTypeName)
+        {
+            LayoutChooseRelic(screen, canvas);
+        }
     }
 
     /// <summary>
     /// The choose a card screen puts its cards in one row at 0.8 of their size, 340 units apart: three cards are small on the
-    /// tall screen and four run off it. In portrait they stand as the card reward's do (two to a row, an odd last card centred,
-    /// up to 1.2 of their size) under the banner, with Choose and Skip under them. In a fight the peek button keeps the bottom
-    /// left corner, so when the buttons come down to it they take the rest of that row.
+    /// tall screen and four run off it. In portrait they use the same framing math as card rewards (two to a row, an odd last
+    /// card centred, a reserved tooltip band between cards and Choose/Skip, and Home-indicator clearance). In a fight the peek
+    /// button keeps the bottom left corner, so Choose and Skip take the rest of that row.
     /// </summary>
-    private void LayoutChooseCard(Control screen, Vector2 canvas)
+    private void LayoutChooseCard(Control screen, Vector2 canvas, float relicBandHeight)
     {
         // Without the phone's Choose button the game's own layout stays: its Skip button is not placed by anyone here.
         if (!PhoneChoiceConfirm.Active || screen.GetNodeOrNull<Control>("CardRow") is not { } row) return;
@@ -700,31 +766,30 @@ internal sealed class PortraitOverlayLayout
         Vector2 size = ScreenSize(screen, canvas);
         Vector2 centre = size / 2f;
         int rows = count <= 2 ? 1 : (count + 1) / 2;
-        // The banner rises to just under the relic strip, as on the card reward, so the cards can grow.
+        // The banner rises to just under the active relic strip, as on the card reward, so the cards can grow.
         float lift = (Engine.GetMainLoop() as SceneTree)?.Root is { } root
-            ? PortraitBetweenLayout.BannerLift(size, PortraitLayout.ComputeCapHeight(root)) : 0f;
+            ? PortraitBetweenLayout.BannerLift(size, PortraitLayout.ComputeCapHeight(root), relicBandHeight) : 0f;
         PortraitBetweenLayout.LiftBanner(screen.GetNodeOrNull<Control>("Banner"), size, lift, _liftedChoiceBanners);
-        float top = centre.Y - ChoiceBannerBottom - lift + 30f;
-        float buttonsLimit = size.Y - PeekBottomMargin;
-        float byHeight = (buttonsLimit - PortraitBands.MinTarget - 30f - top - (rows - 1) * ChoiceCardGapY) / (rows * ChoiceCardHeight);
-        float byWidth = (size.X - 60f - ChoiceCardGapX) / (2f * ChoiceCardWidth);
-        float cardScale = Math.Clamp(Math.Min(byHeight, byWidth), 0.4f, ChoiceMaxCardScale);
+        float bannerBottom = centre.Y - ChoiceBannerBottom - lift;
+        float safeBottom = PortraitBetweenLayout.SafeCanvasBottom(screen, size.Y);
+        PortraitRewardLayout layout = PortraitBetweenMath.ComputePortraitRewardLayout(
+            count, size.X, size.Y, bannerBottom, safeBottom, PortraitBands.MinTarget, ChoiceCardWidth, ChoiceCardHeight);
+        float cardScale = layout.CardScale;
         float rowScale = cardScale / ChoiceHolderScale;
-        float blockHeight = rows * ChoiceCardHeight * cardScale + (rows - 1) * ChoiceCardGapY;
-        float blockCentreY = top + blockHeight / 2f;
 
         CaptureChoice(row);
         var scale = new Vector2(rowScale, rowScale);
         if (row.Scale != scale) row.Scale = scale;
-        float rowY = blockCentreY - centre.Y;
+        float rowY = layout.BlockCentreY - centre.Y;
         if (Math.Abs(row.OffsetTop - rowY) > 0.25f || Math.Abs(row.OffsetBottom - rowY) > 0.25f)
         {
             row.OffsetTop = rowY;
             row.OffsetBottom = rowY;
         }
 
-        float buttonsTop = blockCentreY + blockHeight / 2f + 30f;
-        float peekTop = size.Y - PeekBottomMargin - PeekSize;
+        float buttonsTop = layout.AlternativesTopY;
+        float peekBottom = PhoneActionPlacement.BottomSafeLimit(size.Y, safeBottom, extraMargin: 36f, minFloor: PeekBottomMargin);
+        float peekTop = size.Y - peekBottom - PeekSize;
         // The peek button comes and goes with the screen's own visibility: decide only while the screen shows.
         if (!_besidePeek.TryGetValue(screenId, out bool besidePeek) || screen.IsVisibleInTree())
             _besidePeek[screenId] = besidePeek = PeekShown(screen) && buttonsTop + PortraitBands.MinTarget > peekTop - ChoiceSideMargin;
@@ -744,32 +809,87 @@ internal sealed class PortraitOverlayLayout
             fresh = true;
         }
         IReadOnlyList<GridSlot> slots = PortraitBetweenMath.RewardSlots(
-            order.Count, ChoiceCardWidth * cardScale, ChoiceCardHeight * cardScale, ChoiceCardGapX, ChoiceCardGapY);
-        FieldInfo? tweenField = screen.GetType().GetField("_cardTween", InstAll);
-        if (fresh)
+            order.Count, ChoiceCardWidth * cardScale, ChoiceCardHeight * cardScale, layout.GapX, layout.GapY);
+        PortraitCardGrid.Place(screen, holders, order, slots, rowScale, fresh, Tween.TransitionType.Cubic);
+        if (fresh && _logged.Add(screenId))
+            GD.Print($"Portrait overlay: choose a card laid out, {order.Count} cards at {cardScale:F2} in {rows} row(s), buttons {(besidePeek ? "beside the peek button" : "centred")} at y {buttonsTop:F0}.");
+    }
+
+    /// <summary>
+    /// Reflows NChooseABundleSelectionScreen from one wide horizontal row into a 2-over-1 portrait grid under the lifted
+    /// banner, keeping all fanned cards inside the 1080-wide canvas and Skip clear of the Home indicator.
+    /// </summary>
+    private void LayoutChooseBundle(Control screen, Vector2 canvas, float relicBandHeight)
+    {
+        Control? row = screen.GetNodeOrNull<Control>("%BundleRow") ?? screen.GetNodeOrNull<Control>("BundleRow");
+        if (row == null) return;
+        ulong screenId = screen.GetInstanceId();
+        List<Control> holders = row.GetChildren().OfType<Control>().Where(h => !h.IsQueuedForDeletion()).ToList();
+        int count = holders.Count > 0 ? holders.Count : CountOf(screen, "_bundles");
+        if (count <= 0) return;
+
+        Vector2 size = ScreenSize(screen, canvas);
+        Vector2 centre = size * 0.5f;
+        float lift = (Engine.GetMainLoop() as SceneTree)?.Root is { } root
+            ? PortraitBetweenLayout.BannerLift(size, PortraitLayout.ComputeCapHeight(root), relicBandHeight) : 0f;
+        PortraitBetweenLayout.LiftBanner(screen.GetNodeOrNull<Control>("Banner"), size, lift, _liftedChoiceBanners);
+        float bannerBottom = centre.Y - ChoiceBannerBottom - lift;
+        float safeBottom = PortraitBetweenLayout.SafeCanvasBottom(screen, size.Y);
+        PortraitRewardLayout layout = PortraitBetweenMath.ComputePortraitBundleLayout(
+            count, size.X, size.Y, bannerBottom, safeBottom, PortraitBands.MinTarget, BundleWidth, BundleHeight);
+        float bundleScale = layout.CardScale;
+
+        CaptureChoice(row);
+        var scale = new Vector2(bundleScale, bundleScale);
+        if (!row.Scale.IsEqualApprox(scale)) row.Scale = scale;
+        float rowY = layout.BlockCentreY - centre.Y;
+        if (Math.Abs(row.OffsetTop - rowY) > 0.25f || Math.Abs(row.OffsetBottom - rowY) > 0.25f)
         {
-            // New cards: the game's slide to its single row becomes a slide to the portrait slots, with its fade in.
-            if (tweenField?.GetValue(screen) is Tween { } old && old.IsValid()) old.Kill();
-            Tween tween = screen.CreateTween().SetParallel(true);
-            foreach (Control holder in holders)
-            {
-                GridSlot slot = slots[order.IndexOf(holder.GetInstanceId())];
-                tween.TweenProperty(holder, "position", new Vector2(slot.CenterX / rowScale, slot.CenterY / rowScale), 0.5)
-                    .SetEase(Tween.EaseType.Out).SetTrans(Tween.TransitionType.Expo);
-                tween.TweenProperty(holder, "modulate", Colors.White, 1.0).SetEase(Tween.EaseType.Out).SetTrans(Tween.TransitionType.Cubic);
-            }
-            if (tweenField != null && tweenField.FieldType.IsAssignableFrom(typeof(Tween))) tweenField.SetValue(screen, tween);
-            if (_logged.Add(screenId))
-                GD.Print($"Portrait overlay: choose a card laid out, {order.Count} cards at {cardScale:F2} in {rows} row(s), buttons {(besidePeek ? "beside the peek button" : "centred")} at y {buttonsTop:F0}.");
-            return;
+            row.OffsetTop = rowY;
+            row.OffsetBottom = rowY;
         }
-        if (tweenField?.GetValue(screen) is Tween { } running && running.IsValid() && running.IsRunning()) return;
+
+        if (screen.GetNodeOrNull<Control>("%SkipButton") is { } skip && skip.Visible)
+        {
+            bool animating = skip.GetType().GetField("_animInTween", InstAll)?.GetValue(skip) is Tween { } tw && tw.IsValid() && tw.IsRunning();
+            if (!animating)
+            {
+                CaptureChoice(skip);
+                float skipH = Math.Max(PortraitBands.MinTarget, skip.CustomMinimumSize.Y);
+                float skipTop = layout.AlternativesTopY - centre.Y;
+                if (Math.Abs(skip.OffsetTop - skipTop) > 0.5f || Math.Abs(skip.OffsetBottom - (skipTop + skipH)) > 0.5f)
+                {
+                    skip.OffsetTop = skipTop;
+                    skip.OffsetBottom = skipTop + skipH;
+                }
+            }
+        }
+
+        if (holders.Count == 0) return;
+        if (!_bundleOrders.TryGetValue(screenId, out List<ulong>? order)) _bundleOrders[screenId] = order = new List<ulong>();
+        order.RemoveAll(id => !holders.Any(h => h.GetInstanceId() == id));
+        bool fresh = false;
         foreach (Control holder in holders)
         {
-            GridSlot slot = slots[order.IndexOf(holder.GetInstanceId())];
-            var position = new Vector2(slot.CenterX / rowScale, slot.CenterY / rowScale);
-            if (holder.Position.DistanceSquaredTo(position) > 0.25f) holder.Position = position;
+            ulong hid = holder.GetInstanceId();
+            _bundleOriginalPositions.TryAdd(hid, holder.Position);
+            if (order.Contains(hid)) continue;
+            order.Add(hid);
+            fresh = true;
         }
+
+        IReadOnlyList<GridSlot> slots = PortraitBetweenMath.RewardSlots(
+            order.Count, BundleWidth * bundleScale, BundleHeight * bundleScale, layout.GapX, layout.GapY);
+        for (int i = 0; i < holders.Count; i++)
+        {
+            int idx = order.IndexOf(holders[i].GetInstanceId());
+            if (idx < 0 || idx >= slots.Count) continue;
+            var pos = new Vector2(slots[idx].CenterX / bundleScale, slots[idx].CenterY / bundleScale + BundleOriginOffsetY);
+            if (holders[i].Position.DistanceSquaredTo(pos) > 0.25f)
+                holders[i].Position = pos;
+        }
+        if (fresh && _logged.Add(screenId))
+            GD.Print($"Portrait overlay: choose a bundle laid out, {order.Count} bundles at {bundleScale:F2} in 2-over-1 grid.");
     }
 
     /// <summary>
@@ -839,13 +959,11 @@ internal sealed class PortraitOverlayLayout
             GD.Print($"Portrait overlay: relic choice laid out, {count} relics at {rowScale:F2} of the game's size.");
     }
 
-    // ---- Potion popup -------------------------------------------------------------------------------------------------------
-
     /// <summary>
-    /// A potion's popup (Use and Discard, 82 x 30 points) opens centred under its slot. The slots now stand in their own row at
-    /// the left of the screen, where a centred popup runs past the left edge. In portrait the popup is drawn larger about its
+    /// A potion's popup (Use and Discard, 82 x 30 points) opens centred under its slot. In portrait the slots stand in their own
+    /// row at the left of the screen, where a centred popup would run past the left edge, so the popup is drawn larger about its
     /// top middle so each button is 44 points tall, sits just under the slot, and is moved inside the screen; the potion's tip,
-    /// which the game placed beside the popup before this, is placed again beside where the popup now is.
+    /// which the game places beside the popup's first place, is placed again beside the moved popup.
     /// </summary>
     private void FitPotionPopup(Control popup, Vector2 canvas)
     {
@@ -862,13 +980,31 @@ internal sealed class PortraitOverlayLayout
         Rect2 rect = popup.GetGlobalRect();
         float dx = 0f;
         if (rect.End.X > canvas.X - EdgeMargin) dx = canvas.X - EdgeMargin - rect.End.X;
+        if (FindVisibleMapLegendPill() is { } legendPill)
+        {
+            Rect2 pillRect = legendPill.GetGlobalRect().Grow(8f);
+            var shifted = new Rect2(rect.Position + new Vector2(dx, 0f), rect.Size);
+            if (shifted.Intersects(pillRect))
+                dx = Math.Min(dx, pillRect.Position.X - EdgeMargin - rect.End.X);
+        }
         if (rect.Position.X + dx < EdgeMargin) dx = EdgeMargin - rect.Position.X;
         if (Math.Abs(dx) > 0.5f) popup.Position += new Vector2(dx / Math.Max(parentScale.X, 0.01f), 0f);
         PlacePopupTips(popup);
         GD.Print($"Portrait overlay: potion popup drawn at {grow:F2} and moved {dx:F0} to stay inside the screen.");
     }
 
-    /// <summary>The potion's tip set beside the popup as it now stands, by the game's own placement.</summary>
+    private static Button? FindVisibleMapLegendPill()
+    {
+        PropertyInfo? instanceProp = typeof(NGame).Assembly
+            .GetType(PortraitBetweenLayout.MapScreenTypeName)?
+            .GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        if (instanceProp?.GetValue(null) is not Control map || !GodotObject.IsInstanceValid(map) || !map.IsVisibleInTree())
+            return null;
+        Button? pill = PortraitBetweenLayout.LegendPill(map);
+        return pill != null && GodotObject.IsInstanceValid(pill) && pill.IsVisibleInTree() ? pill : null;
+    }
+
+    /// <summary>Places the potion's tip set beside the popup where it stands, by the game's own placement.</summary>
     private static void PlacePopupTips(Control popup)
     {
         try
@@ -890,8 +1026,8 @@ internal sealed class PortraitOverlayLayout
                     byRect.Invoke(set, [drawn, Enum.Parse(byRect.GetParameters()[1].ParameterType, "Right")]);
                     return;
                 }
-                // Older builds align only to a control, measured by its own scale rather than the enlarged popup's, so the text
-                // tip is then moved out to the popup's drawn edge.
+                // Where SetAlignment takes only a control (Stable's NHoverTipSet), the tip is placed by the control's own scale
+                // rather than the enlarged popup's, so the text tip is then moved out to the popup's drawn edge.
                 if (Align(typeof(Control)) is not { } byControl) return;
                 byControl.Invoke(set, [bounds, Enum.Parse(byControl.GetParameters()[1].ParameterType, "Right")]);
                 if (type.GetField("_textHoverTipContainer", InstAll)?.GetValue(set) is Control text)
@@ -904,8 +1040,6 @@ internal sealed class PortraitOverlayLayout
             // The tip stays where the game put it.
         }
     }
-
-    // ---- The inspect screen's upgrade tickbox and the card grids' confirm button ----------------------------------------
 
     /// <summary>
     /// The card inspect screen's upgrade tickbox is 22 points tall. It is a row (box, text) that centres its content, so in
@@ -939,9 +1073,9 @@ internal sealed class PortraitOverlayLayout
     /// <summary>
     /// The View Upgrades tickbox in the bottom left corner of the deck and its select screens is a 64 unit tall box drawn at 0.75
     /// (17 points, its text 7). In portrait the box is drawn 44 points tall from its bottom left corner (its text about 18
-    /// points), and stands a little higher so the screen's bottom text stays clear under it.
+    /// points), lifted clear of the Home indicator while staying below the Back button.
     /// </summary>
-    private void GrowViewUpgrades(Control box)
+    private void GrowViewUpgrades(Control box, Vector2 canvas)
     {
         if (box.Size.Y < 1f) return;
         PortraitControlSnapshot snap = CaptureChoice(box);
@@ -952,7 +1086,10 @@ internal sealed class PortraitOverlayLayout
         var pivot = new Vector2(0f, box.Size.Y);
         if (box.Scale != target) box.Scale = target;
         if (box.PivotOffset != pivot) box.PivotOffset = pivot;
-        float bottom = -ViewUpgradesBottom;
+        float safeBottom = PortraitBetweenLayout.SafeCanvasBottom(box, canvas.Y);
+        PortraitGridFooterLayout footer = PortraitBetweenMath.ComputePortraitGridFooter(
+            canvas.X, canvas.Y, safeBottom, hasViewUpgrades: true, hasPeek: false, hasLeftButton: false, hasRightButton: false, PortraitBands.MinTarget);
+        float bottom = -footer.ViewUpgradesBottomMargin / parentScale;
         float top = bottom - (snap.InitialOffsetBottom - snap.InitialOffsetTop);
         if (Math.Abs(box.OffsetBottom - bottom) > 0.25f || Math.Abs(box.OffsetTop - top) > 0.25f)
         {
@@ -979,8 +1116,6 @@ internal sealed class PortraitOverlayLayout
         if (_logged.Add(id)) GD.Print($"Portrait overlay: confirm button of {confirm.GetParent()?.GetType().Name} takes touches {pad:F0} above and below it.");
     }
 
-    // ---- Putting the choices back ----------------------------------------------------------------------------------------
-
     private void RestoreChoices()
     {
         foreach ((ulong id, ChoiceButton state) in _choiceButtons)
@@ -989,6 +1124,11 @@ internal sealed class PortraitOverlayLayout
         foreach (ulong id in _chooseCardScreens)
             if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen))
                 RestoreChooseCard(screen);
+        foreach ((ulong id, Vector2 originalPos) in _bundleOriginalPositions)
+            if (GodotObject.InstanceFromId(id) is Control holder && GodotObject.IsInstanceValid(holder))
+                holder.Position = originalPos;
+        _bundleOriginalPositions.Clear();
+        _bundleOrders.Clear();
         _buttonRows.Clear();
         _besidePeek.Clear();
         PortraitBetweenLayout.RestoreBanners(_liftedChoiceBanners);
@@ -1015,6 +1155,7 @@ internal sealed class PortraitOverlayLayout
         static bool Dead(ulong id) => !GodotObject.IsInstanceIdValid(id);
         _choiceButtonIds.RemoveWhere(Dead);
         _chooseCardScreens.RemoveWhere(Dead);
+        _chooseBundleScreens.RemoveWhere(Dead);
         _chooseRelicScreens.RemoveWhere(Dead);
         _choiceSnapshots.RemoveWhere(Dead);
         _potionPopups.RemoveWhere(Dead);
@@ -1025,17 +1166,18 @@ internal sealed class PortraitOverlayLayout
         foreach (ulong id in _choiceButtons.Keys.Where(Dead).ToList()) _choiceButtons.Remove(id);
         foreach (ulong id in _buttonRows.Keys.Where(Dead).ToList()) _buttonRows.Remove(id);
         foreach (ulong id in _cardOrders.Keys.Where(Dead).ToList()) _cardOrders.Remove(id);
+        foreach (ulong id in _bundleOrders.Keys.Where(Dead).ToList()) _bundleOrders.Remove(id);
+        foreach (ulong id in _bundleOriginalPositions.Keys.Where(Dead).ToList()) _bundleOriginalPositions.Remove(id);
         foreach (ulong id in _besidePeek.Keys.Where(Dead).ToList()) _besidePeek.Remove(id);
         foreach (ulong id in _fittedPopups.Keys.Where(Dead).ToList()) _fittedPopups.Remove(id);
         foreach (ulong id in _confirmPads.Keys.Where(Dead).ToList()) _confirmPads.Remove(id);
     }
 
-    // ---- shared -----------------------------------------------------------------------------------------------------------
-
     public void RestoreLandscape()
     {
         RestoreChoices();
         RestoreGameOverButtons();
+        _gameOverCentreY.Clear();
         foreach ((ulong id, TextServer.AutowrapMode mode) in _wrapModes)
             if (GodotObject.InstanceFromId(id) is RichTextLabel label && GodotObject.IsInstanceValid(label))
                 label.AutowrapMode = mode;
@@ -1055,6 +1197,8 @@ internal sealed class PortraitOverlayLayout
         _previewRows.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _ancientBgs.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _peekButtons.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _gameOvers.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        foreach (ulong id in _gameOverCentreY.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _gameOverCentreY.Remove(id);
         foreach (ulong id in _wrapModes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _wrapModes.Remove(id);
         foreach (ulong id in _gameOverButtons.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _gameOverButtons.Remove(id);
         PruneChoices();

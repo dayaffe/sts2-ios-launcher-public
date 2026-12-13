@@ -98,6 +98,34 @@ public sealed class SignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task ACancelledGameSignInLeavesTheLauncherAConnectionThatReadsTheTokenAgain()
+    {
+        var stored = Store();
+        stored.Save("player_one", "refresh-token");
+        stored.RecordOwnership(Player, "Player One");
+        using var session = new SteamLoginSession(_root, _keychain, _vault, new QuietLogger(), (_, _, _) => Task.CompletedTask);
+        var game = session.ConnectionForGame(signInOnce: true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.SignInForGameAsync(game, new CancellationToken(true)));
+        var next = session.Connection;
+        Assert.NotSame(game, next);
+        Assert.Same(next, session.Connection);
+        Assert.Equal(0, _vault.Opened);
+    }
+
+    [Fact]
+    public async Task AFailedGameSignInLeavesTheLauncherAConnectionThatReadsTheTokenAgain()
+    {
+        var stored = Store();
+        stored.Save("player_one", "refresh-token");
+        stored.RecordOwnership(Player, "Player One");
+        using var session = new SteamLoginSession(_root, _keychain, _vault, new QuietLogger(), (_, _, _) => Task.CompletedTask);
+        var game = session.ConnectionForGame(signInOnce: true);
+        _vault.Decline = true;
+        await Assert.ThrowsAsync<SteamTokenUnavailableException>(() => session.SignInForGameAsync(game, CancellationToken.None));
+        Assert.NotSame(game, session.Connection);
+    }
+
+    [Fact]
     public void ADeclinedUnlockKeepsTheSignIn()
     {
         Store().Save("player_one", "refresh-token");
@@ -140,6 +168,57 @@ public sealed class SignOutTests : IDisposable
     }
 
     [Fact]
+    public void TurningTheLockOffAsksForTheOwnerEvenWhenTheTokenWasReadThisLaunch()
+    {
+        var store = Store();
+        store.Save("player_one", "refresh-token");
+        Assert.Equal("refresh-token", store.ReadRefreshToken());
+
+        _vault.Decline = true;
+        Assert.Throws<SteamTokenUnavailableException>(() => store.SetTokenLock(false));
+        Assert.True(_vault.Locked);
+        Assert.True(Store().TokenLocked);
+
+        _vault.Decline = false;
+        Assert.True(store.SetTokenLock(false));
+        Assert.False(_vault.Locked);
+    }
+
+    [Fact]
+    public void AProfileThatCannotBeWrittenNeverSaysAnUnlockedTokenIsLocked()
+    {
+        Store().Save("player_one", "refresh-token");
+        bool tokenStored = false;
+        var store = new SteamCredentialStore(_root, _keychain, _vault, new QuietLogger(), (path, contents) =>
+        {
+            if (path == ProfileFile && tokenStored) throw new IOException("simulated disk full");
+            tokenStored |= path == TokenFile;
+            File.WriteAllText(path, contents);
+        });
+        store.Load();
+
+        Assert.False(store.SetTokenLock(false));
+        Assert.False(_vault.Locked);
+        var reread = Store();
+        Assert.False(reread.TokenLocked);
+        Assert.Equal("refresh-token", reread.ReadRefreshToken());
+
+        // When even the first profile write fails, the token is not stored again.
+        Store().SetTokenLock(true);
+        int key = _vault.CurrentKeyId;
+        var unwritable = new SteamCredentialStore(_root, _keychain, _vault, new QuietLogger(), (path, contents) =>
+        {
+            if (path == ProfileFile) throw new IOException("simulated disk full");
+            File.WriteAllText(path, contents);
+        });
+        unwritable.Load();
+        Assert.False(unwritable.SetTokenLock(false));
+        Assert.Equal(key, _vault.CurrentKeyId);
+        Assert.True(_vault.Locked);
+        Assert.True(Store().TokenLocked);
+    }
+
+    [Fact]
     public void WithoutAPasscodeTheLockIsWantedButNotInUse()
     {
         _vault.NoPasscode = true;
@@ -155,16 +234,23 @@ public sealed class SignOutTests : IDisposable
         _vault.NoPasscode = true;
         Store().Save("player_one", "refresh-token");
         _vault.Opened = 0;
+        int keyBeforeRelock = _vault.CurrentKeyId;
+        int sealsBeforeRelock = _vault.SealedCount;
+        string tokenBeforeRelock = File.ReadAllText(TokenFile);
 
-        // Without a passcode, silent relock stays unlocked and keeps the token readable.
+        // Without a passcode, silent relock stays unlocked without rotating the key or rewriting steam_refresh.enc.
         using (var stillNoPasscode = new SteamLoginSession(_root, _keychain, _vault, new QuietLogger(), (_, _, _) => Task.CompletedTask))
         {
             Assert.True(stillNoPasscode.LockToken);
             Assert.False(stillNoPasscode.TokenLocked);
             Assert.False(await stillNoPasscode.TryRelockTokenAsync(CancellationToken.None));
+            Assert.False(await stillNoPasscode.TryRelockTokenAsync(CancellationToken.None));
             Assert.True(stillNoPasscode.LockToken);
             Assert.False(stillNoPasscode.TokenLocked);
         }
+        Assert.Equal(keyBeforeRelock, _vault.CurrentKeyId);
+        Assert.Equal(sealsBeforeRelock, _vault.SealedCount);
+        Assert.Equal(tokenBeforeRelock, File.ReadAllText(TokenFile));
 
         // Once a passcode is set, silent relock locks the vault, persists TokenLocked, and caches no token.
         _vault.NoPasscode = false;
@@ -173,6 +259,8 @@ public sealed class SignOutTests : IDisposable
         Assert.True(store.TryRelockToken());
         Assert.True(store.TokenLocked);
         Assert.True(_vault.Locked);
+        Assert.NotEqual(keyBeforeRelock, _vault.CurrentKeyId);
+        Assert.Equal(sealsBeforeRelock + 1, _vault.SealedCount);
         Assert.Equal(1, _vault.Opened);
         Assert.Equal("refresh-token", store.ReadRefreshToken());
         Assert.Equal(2, _vault.Opened);
@@ -188,6 +276,54 @@ public sealed class SignOutTests : IDisposable
         Assert.False(reread.TryRelockToken());
         Assert.False(reread.LockToken);
         Assert.False(reread.TokenLocked);
+    }
+
+    [Fact]
+    public void TokenWriteFailureKeepsPreviousKeyAndExistingSignInIntact()
+    {
+        Store().Save("player_one", "refresh-token");
+        string originalCiphertext = File.ReadAllText(TokenFile);
+        int originalKey = _vault.CurrentKeyId;
+        bool previousReadableDuringWrite = false;
+
+        var failingStore = new SteamCredentialStore(_root, _keychain, _vault, new QuietLogger(), (path, contents) =>
+        {
+            if (path == TokenFile)
+            {
+                // Previous key must still decrypt the live file while the new file is being written.
+                previousReadableDuringWrite = _vault.Open(originalCiphertext) == "refresh-token"
+                    && _vault.Open(contents) == "refresh-token";
+                throw new IOException("simulated disk full");
+            }
+            File.WriteAllText(path, contents);
+        });
+        failingStore.Load();
+
+        Assert.False(failingStore.SetTokenLock(false));
+        Assert.True(previousReadableDuringWrite);
+        Assert.Equal(originalKey, _vault.CurrentKeyId);
+        Assert.True(_vault.Locked);
+        Assert.Equal(originalCiphertext, File.ReadAllText(TokenFile));
+        Assert.Equal("refresh-token", Store().ReadRefreshToken());
+
+        // Same preservation guarantee during TryRelockToken when writing steam_refresh.enc fails.
+        _vault.NoPasscode = true;
+        Store().Save("player_one", "refresh-token");
+        string unlockedCiphertext = File.ReadAllText(TokenFile);
+        int unlockedKey = _vault.CurrentKeyId;
+        _vault.NoPasscode = false;
+
+        var failingRelockStore = new SteamCredentialStore(_root, _keychain, _vault, new QuietLogger(), (path, _) =>
+        {
+            if (path == TokenFile) throw new IOException("simulated disk full");
+        });
+        failingRelockStore.Load();
+
+        Assert.False(failingRelockStore.TryRelockToken());
+        Assert.Equal(unlockedKey, _vault.CurrentKeyId);
+        Assert.False(_vault.Locked);
+        Assert.Equal(unlockedCiphertext, File.ReadAllText(TokenFile));
+        Assert.Equal("refresh-token", Store().ReadRefreshToken());
     }
 
     [Fact]
@@ -226,7 +362,7 @@ public sealed class SignOutTests : IDisposable
         var store = Store();
         Assert.True(store.HasCredentials);
         Assert.Equal("refresh-token", store.ReadRefreshToken());
-        // Written before offline play: the sign-in works, and the next Play asks Steam once.
+        // The file has no ownership record: the sign-in works, and the next Play asks Steam once.
         Assert.False(store.OwnershipConfirmed);
         Assert.Null(store.SteamId);
     }
@@ -450,38 +586,68 @@ public sealed class SignOutTests : IDisposable
         }
     }
 
-    /// <summary>Stands in for the Keychain token vault: a fresh key per seal, which can be locked, declined or missing.</summary>
+    /// <summary>Stands in for the Keychain token vault: stages a fresh key per seal and retires superseded keys only after commit.</summary>
     private sealed class FakeVault : ITokenVault
     {
-        private int _keys, _key;
-        public bool HasKey => _key != 0;
-        public bool Locked { get; private set; }
+        private readonly Dictionary<int, bool> _activeKeys = new();
+        private int _nextKeyId;
+        private int _currentKey;
+        public bool HasKey => _activeKeys.Count > 0;
+        public bool Locked => _currentKey != 0 && _activeKeys.TryGetValue(_currentKey, out bool locked) && locked;
         public bool NoPasscode { get; set; }
         public bool Decline { get; set; }
         public bool FailSeal { get; set; }
         public bool FailDelete { get; set; }
         public int Opened { get; set; }
+        public int SealedCount { get; private set; }
+        public int CurrentKeyId => _currentKey;
 
-        public string Seal(string plaintext, bool lockToOwner, out bool locked)
+        public bool Seal(string plaintext, bool lockToOwner, bool requireLock, string? existingCiphertext, Action<string> commit, out bool locked)
         {
             if (FailSeal) throw new InvalidOperationException("Keychain write failed.");
-            _key = ++_keys;
-            Locked = locked = lockToOwner && !NoPasscode;
-            return _key + ":" + plaintext;
+            if (lockToOwner && requireLock && NoPasscode)
+            {
+                locked = false;
+                return false;
+            }
+            int newKey = ++_nextKeyId;
+            bool newLocked = lockToOwner && !NoPasscode;
+            _activeKeys[newKey] = newLocked;
+            try
+            {
+                commit(newKey + ":" + plaintext);
+            }
+            catch
+            {
+                _activeKeys.Remove(newKey);
+                throw;
+            }
+            foreach (int oldKey in _activeKeys.Keys.Where(id => id != newKey).ToList())
+                _activeKeys.Remove(oldKey);
+            _currentKey = newKey;
+            SealedCount++;
+            locked = newLocked;
+            return true;
         }
 
         public string? Open(string ciphertext)
         {
-            if (Locked && Decline) throw new InvalidOperationException("Keychain read failed with status -128");
-            Opened++;
             string[] parts = ciphertext.Split(':', 2);
-            return HasKey && parts[0] == _key.ToString() ? parts[1] : null;
+            if (!int.TryParse(parts[0], out int keyId) || !_activeKeys.TryGetValue(keyId, out bool isLocked))
+            {
+                Opened++;
+                return null;
+            }
+            if (isLocked && Decline) throw new InvalidOperationException("Keychain read failed with status -128");
+            Opened++;
+            return parts[1];
         }
 
         public void DeleteKey()
         {
             if (FailDelete) throw new InvalidOperationException("Keychain delete failed with status -1");
-            _key = 0;
+            _activeKeys.Clear();
+            _currentKey = 0;
         }
     }
 

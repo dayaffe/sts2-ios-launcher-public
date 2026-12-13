@@ -156,8 +156,11 @@ public sealed class SteamConnection : ILobbyConnection, IDisposable
         }
     }
 
-    /// <summary>Connects and signs in now, if it has not. Blocks while the token is unlocked and Steam answers.</summary>
-    public void SignIn() => EnsureConnected();
+    /// <summary>
+    /// Connects and signs in now, if it has not. Blocks while the token is unlocked and Steam answers, until
+    /// <paramref name="cancellationToken"/> is cancelled.
+    /// </summary>
+    public void SignIn(CancellationToken cancellationToken) => EnsureConnected(cancellationToken);
 
     /// <summary>Runs <paramref name="handler"/> on the connection's callback thread for each callback of that type.</summary>
     public IDisposable Subscribe<TCallback>(Action<TCallback> handler) where TCallback : CallbackMsg => _callbacks.Subscribe(handler);
@@ -185,11 +188,11 @@ public sealed class SteamConnection : ILobbyConnection, IDisposable
     }
 
     /// <summary>Sends one request to Steam's Cloud service. Requests go out one at a time.</summary>
-    public async Task<TResult> SendCloudAsync<TRequest, TResult>(string method, TRequest request)
+    public async Task<TResult> SendCloudAsync<TRequest, TResult>(string method, TRequest request, CancellationToken cancellationToken = default)
         where TRequest : IExtensible, new()
         where TResult : IExtensible, new()
     {
-        var (result, body) = await SendServiceAsync<TRequest, TResult>("Cloud", method, request).ConfigureAwait(false);
+        var (result, body) = await SendServiceAsync<TRequest, TResult>("Cloud", method, request, cancellationToken).ConfigureAwait(false);
         if (result != EResult.OK) throw new CloudRequestException(method, result);
         return body;
     }
@@ -237,19 +240,32 @@ public sealed class SteamConnection : ILobbyConnection, IDisposable
     }
 
     /// <summary>One request to a Steam service that this connection registered in its constructor, one at a time.</summary>
-    private async Task<(EResult Result, TResult Body)> SendServiceAsync<TRequest, TResult>(string service, string method, TRequest request)
+    private async Task<(EResult Result, TResult Body)> SendServiceAsync<TRequest, TResult>(string service, string method, TRequest request, CancellationToken cancellationToken = default)
         where TRequest : IExtensible, new()
         where TResult : IExtensible, new()
     {
-        EnsureConnected();
+        EnsureConnected(cancellationToken);
         Interlocked.Increment(ref _activeCalls);
         try
         {
-            await _sendLock.WaitAsync(_disposed.Token).ConfigureAwait(false);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token, cancellationToken);
             try
             {
-                var response = await _unifiedMessages.SendMessage<TRequest, TResult>($"{service}.{method}#1", request).ToTask().ConfigureAwait(false);
+                await _sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_isDisposed)
+            {
+                throw new ObjectDisposedException(nameof(SteamConnection));
+            }
+            try
+            {
+                var response = await _unifiedMessages.SendMessage<TRequest, TResult>($"{service}.{method}#1", request)
+                    .ToTask().WaitAsync(linked.Token).ConfigureAwait(false);
                 return (response.Result, response.Body);
+            }
+            catch (OperationCanceledException) when (_isDisposed)
+            {
+                throw new ObjectDisposedException(nameof(SteamConnection));
             }
             finally
             {
@@ -308,11 +324,12 @@ public sealed class SteamConnection : ILobbyConnection, IDisposable
         _disposed.Dispose();
     }
 
-    private void EnsureConnected()
+    private void EnsureConnected(CancellationToken cancellationToken = default)
     {
         while (true)
         {
             ObjectDisposedException.ThrowIf(_isDisposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
             // Read before the state lock: unlocking the token can wait on the player, and Flush and the idle timer need that lock meanwhile.
             if (State != ConnectionState.Connected)
             {
@@ -323,9 +340,10 @@ public sealed class SteamConnection : ILobbyConnection, IDisposable
             lock (_stateLock)
             {
                 ObjectDisposedException.ThrowIf(_isDisposed, this);
+                cancellationToken.ThrowIfCancellationRequested();
                 // It closed after the check above and its one sign-in dropped the token: go round, so the read outside the lock throws SteamSignInEndedException.
                 if (State != ConnectionState.Connected && !_token.InHand) continue;
-                if (State != ConnectionState.Connected) Connect();
+                if (State != ConnectionState.Connected) Connect(cancellationToken);
                 ResetIdleTimer();
                 return;
             }
@@ -333,21 +351,24 @@ public sealed class SteamConnection : ILobbyConnection, IDisposable
     }
 
     /// <summary>Connects and signs in. Called with <see cref="_stateLock"/> held.</summary>
-    private void Connect()
+    private void Connect(CancellationToken cancellationToken)
     {
-        try { SignInNow(); }
+        try { SignInNow(cancellationToken); }
         finally { _token.SignInEnded(); }
     }
 
-    private void SignInNow()
+    private void SignInNow(CancellationToken cancellationToken)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token, cancellationToken);
         if (State == ConnectionState.Backoff)
         {
             _logger.Info(Tag, $"Waiting {_backoffMs}ms backoff before reconnect...");
             // Let Flush and the idle timer run while this thread waits out the backoff.
             Monitor.Exit(_stateLock);
-            try { Thread.Sleep(_backoffMs); }
+            try { linked.Token.WaitHandle.WaitOne(_backoffMs); }
             finally { Monitor.Enter(_stateLock); }
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
         }
         _signInError = null;
         _signedIn.Reset();
@@ -363,7 +384,19 @@ public sealed class SteamConnection : ILobbyConnection, IDisposable
             EnterBackoff();
             throw;
         }
-        if (!_signedIn.Wait(ConnectTimeout))
+        bool signalled;
+        try
+        {
+            signalled = _signedIn.Wait(ConnectTimeout, linked.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            Teardown();
+            State = ConnectionState.Idle;
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            throw;
+        }
+        if (!signalled)
         {
             _logger.Warn(Tag, "Connect timed out");
             Teardown();

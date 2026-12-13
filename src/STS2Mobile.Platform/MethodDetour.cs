@@ -52,7 +52,7 @@ public sealed class MethodDetour
         if (source.Module.Assembly != _assembly)
             throw new ArgumentException($"{Name(source)} is in {source.Module.Assembly.GetName().Name}: only methods of {_assembly.GetName().Name} can be redirected.");
         if (source.IsGenericMethod || source.DeclaringType is { IsGenericType: true })
-            throw new NotSupportedException($"{Name(source)} is generic or in a generic type, which cannot be redirected yet.");
+            throw new NotSupportedException($"{Name(source)} is generic or in a generic type, which cannot be redirected.");
     }
 
     /// <summary>

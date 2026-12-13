@@ -32,8 +32,6 @@ public sealed class EdgeSwipeDetector
         _horizontalRatio = horizontalRatio;
     }
 
-    public bool IsTracking => _tracking;
-
     public void Reset() => _tracking = false;
 
     public void OnTouchDown(int fingerIndex, float x, float y, float leftSafeInset = 0f)

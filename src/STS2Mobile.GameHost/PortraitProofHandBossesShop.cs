@@ -9,18 +9,18 @@ using MegaCrit.Sts2.Core.Nodes;
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// <c>phone-notes</c>: notes from playing on a phone, each shown in portrait. A run as The Fool
+/// <c>hand-bosses-shop</c>: a portrait run as The Fool
 /// with thirty relics (two rows in the relic strip): Orobas and the Touch of Orobas tip; the hand's motion at a fight's start and
-/// after a card is played, measured with the earlier rule and with the new one; End Turn under a held card; the
+/// after a card is played; End Turn under a held card; the
 /// Waterfall Giant with Wah Cho Ki aimed, the Kaiser Crab, two other bosses and two elites; a scroll that starts on a card of the
 /// upgrade screen; and the shop under the relic strip. Every step logs <c>result=</c> and waits for the host's screenshot.
 /// </summary>
 internal static partial class PortraitProof
 {
-    private static readonly string[] NotesFights =
+    private static readonly string[] BossAndEliteFights =
         ["WATERFALL_GIANT_BOSS", "KAISER_CRAB_BOSS", "THE_KIN_BOSS", "QUEEN_BOSS", "PHROG_PARASITE_ELITE", "KNIGHTS_ELITE"];
 
-    private static async Task RunPhoneNotesAsync(SceneTree tree, NGame game)
+    private static async Task RunHandBossesShopAsync(SceneTree tree, NGame game)
     {
         ClearNextStepFile();
         await EnsurePortraitAsync(tree, game);
@@ -32,69 +32,57 @@ internal static partial class PortraitProof
         DismissFtues(tree, Sts2);
         await WaitFramesAsync(tree, 20);
         var results = new List<string>();
-        GD.Print($"Notes proof: character={characters[fool].GetType().Name} relics={RelicCount(player)}");
+        GD.Print($"Hand bosses shop proof: character={characters[fool].GetType().Name} relics={RelicCount(player)}");
 
-        await NotesOrobasAsync(tree, game, player, results);
+        await OrobasTipAsync(tree, game, player, results);
 
-        // The hand at a fight's start and after a card is played: first with the earlier rule, then with the new one.
-        try
-        {
-            foreach (bool oldRule in new[] { true, false })
-            {
-                HandStillness.ProofOldRule = oldRule;
-                string rule = oldRule ? "old" : "new";
-                Task<string> start = SampleHandAsync(tree, 150);
-                await EnterEncounterAsync(Sts2, tree, player, "NIBBITS_NORMAL", 42UL);
-                string atStart = await start;
-                DismissFtues(tree, Sts2);
-                await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
-                await SetPlayerEnergyAsync(Sts2, player, 9m);
-                await WaitFramesAsync(tree, 60);
-                Task<string> afterPlay = SampleHandAsync(tree, 110);
-                string played = await DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 0);
-                string afterPlayMotion = await afterPlay;
+        // The hand at a fight's start and after a card is played.
+        Task<string> start = SampleHandAsync(tree, 150);
+        await EnterEncounterAsync(Sts2, tree, player, "NIBBITS_NORMAL", 42UL);
+        string atStart = await start;
+        DismissFtues(tree, Sts2);
+        await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
+        await SetPlayerEnergyAsync(Sts2, player, 9m);
+        await WaitFramesAsync(tree, 60);
+        Task<string> afterPlay = SampleHandAsync(tree, 110);
+        string played = await DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 0);
+        string afterPlayMotion = await afterPlay;
 
-                // Rendered FramePreDraw motion checks across 5-card non-targeted play, draw play, and 8-card back-row play.
-                await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
-                await SetPlayerEnergyAsync(Sts2, player, 9m);
-                await WaitFramesAsync(tree, 50);
-                (_, string defend5) = await MeasureCardPlayMotionAsync(tree, 1, () => DragNonTargetedCardAsync(tree, cardIndex: 1, fy: 0.4f));
+        // Rendered FramePreDraw motion checks across 5-card non-targeted play, draw play, and 8-card back-row play.
+        await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
+        await SetPlayerEnergyAsync(Sts2, player, 9m);
+        await WaitFramesAsync(tree, 50);
+        (_, string defend5) = await MeasureCardPlayMotionAsync(tree, 1, () => DragNonTargetedCardAsync(tree, new Vector2(540f, 1000f), cardIndex: 1, fy: 0.4f));
 
-                await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "POMMEL_STRIKE", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
-                await SetPlayerEnergyAsync(Sts2, player, 9m);
-                await WaitFramesAsync(tree, 50);
-                (_, string pommel5) = await MeasureCardPlayMotionAsync(tree, 1, () => DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 1, fy: 0.4f));
+        await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "POMMEL_STRIKE", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
+        await SetPlayerEnergyAsync(Sts2, player, 9m);
+        await WaitFramesAsync(tree, 50);
+        (_, string pommel5) = await MeasureCardPlayMotionAsync(tree, 1, () => DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 1, fy: 0.4f));
 
-                await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD",
-                    "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
-                await SetPlayerEnergyAsync(Sts2, player, 9m);
-                await WaitFramesAsync(tree, 50);
-                (_, string defend8) = await MeasureCardPlayMotionAsync(tree, 0, () => DragNonTargetedCardAsync(tree, cardIndex: 0, fy: 0.12f));
+        await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD",
+            "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
+        await SetPlayerEnergyAsync(Sts2, player, 9m);
+        await WaitFramesAsync(tree, 50);
+        (_, string defend8) = await MeasureCardPlayMotionAsync(tree, 0, () => DragNonTargetedCardAsync(tree, new Vector2(540f, 1000f), cardIndex: 0, fy: 0.12f));
 
-                await TouchStepAsync(tree, $"notes-hand-{rule}", $"rule={rule} start[{atStart}] play[{afterPlayMotion}] defend5[{defend5}] pommel5[{pommel5}] defend8[{defend8}] {played}", results);
-                await RunConsoleCmdAsync(Sts2, "WinConsoleCmd", player, []);
-                await WaitFramesAsync(tree, 90);
-                Call(StaticProp(GameType(ScreensNs + "Overlays.NOverlayStack"), "Instance")!, "Clear");
-                await WaitFramesAsync(tree, 20);
-            }
-        }
-        finally
-        {
-            HandStillness.ProofOldRule = false;
-        }
+        await TouchStepAsync(tree, "hand", $"start[{atStart}] play[{afterPlayMotion}] defend5[{defend5}] pommel5[{pommel5}] defend8[{defend8}] {played}", results);
+        await RunConsoleCmdAsync(Sts2, "WinConsoleCmd", player, []);
+        await WaitFramesAsync(tree, 90);
+        Call(StaticProp(GameType(ScreensNs + "Overlays.NOverlayStack"), "Instance")!, "Clear");
+        await WaitFramesAsync(tree, 20);
 
-        foreach (string fight in NotesFights)
+        foreach (string fight in BossAndEliteFights)
         {
             await EnterEncounterAsync(Sts2, tree, player, fight, 42UL);
             await WaitFramesAsync(tree, 120);
             DismissFtues(tree, Sts2);
             await WaitFramesAsync(tree, 30);
             string name = fight.ToLowerInvariant().Replace('_', '-');
-            await TouchStepAsync(tree, "notes-" + name, DescribeCreatures(tree), results);
+            await TouchStepAsync(tree, name, DescribeCreatures(tree), results);
             if (fight == "WATERFALL_GIANT_BOSS")
             {
-                await NotesEndTurnAsync(tree, player, results);
-                await NotesAimAsync(tree, player, results);
+                await EndTurnUnderHeldCardAsync(tree, player, results);
+                await WaterfallAimAsync(tree, player, results);
             }
             await RunConsoleCmdAsync(Sts2, "WinConsoleCmd", player, []);
             await WaitFramesAsync(tree, 90);
@@ -106,13 +94,13 @@ internal static partial class PortraitProof
         await WaitFramesAsync(tree, 120);
         Call(StaticProp(GameType(ScreensNs + "Overlays.NOverlayStack"), "Instance")!, "Clear");
         await WaitFramesAsync(tree, 30);
-        await NotesScrollAsync(tree, player, results);
-        await NotesShopAsync(tree, player, results);
-        GD.Print("Notes proof results: " + string.Join("; ", results));
+        await UpgradeScrollAsync(tree, player, results);
+        await ShopUnderStripAsync(tree, player, results);
+        GD.Print("Hand bosses shop proof results: " + string.Join("; ", results));
     }
 
     /// <summary>Orobas, then the Touch of Orobas tip over its option: from the event when it offers one, else made the game's way.</summary>
-    private static async Task NotesOrobasAsync(SceneTree tree, NGame game, object player, List<string> results)
+    private static async Task OrobasTipAsync(SceneTree tree, NGame game, object player, List<string> results)
     {
         await RunConsoleCmdAsync(Sts2, "AncientConsoleCmd", player, ["OROBAS"]);
         await WaitFramesAsync(tree, 150);
@@ -125,7 +113,7 @@ internal static partial class PortraitProof
         }
         List<Control> options = OptionButtons(tree);
         string names = string.Join(",", options.Select(OptionRelicName));
-        await TouchStepAsync(tree, "notes-orobas", $"options={options.Count}[{names}]", results);
+        await TouchStepAsync(tree, "orobas", $"options={options.Count}[{names}]", results);
         if (options.Count == 0) return;
 
         Control? touch = options.FirstOrDefault(o => OptionRelicName(o) == "TouchOfOrobas");
@@ -147,15 +135,15 @@ internal static partial class PortraitProof
             how = $"made setup={setUp}";
         }
         await WaitFramesAsync(tree, 40);
-        GD.Print("Notes proof tips: " + DescribeTipChildren(game));
-        await TouchStepAsync(tree, "notes-orobas-tip", $"{how} {TipsInside(game)} {DescribeTipSets(game)}", results);
+        GD.Print("Hand bosses shop proof tips: " + DescribeTipChildren(game));
+        await TouchStepAsync(tree, "orobas-tip", $"{how} {TipsInside(game)} {DescribeTipSets(game)}", results);
         SendMouseMotion(tree.Root.GetFinalTransform() * new Vector2(540f, 300f), Vector2.Zero, leftMask: false);
         CallStatic(GameType("MegaCrit.Sts2.Core.Nodes.HoverTips.NHoverTipSet"), "Remove", anchor);
         await WaitFramesAsync(tree, 20);
     }
 
     /// <summary>A Strike held over End Turn: the button must not light. Then End Turn under the pointer with no card held: it does.</summary>
-    private static async Task NotesEndTurnAsync(SceneTree tree, object player, List<string> results)
+    private static async Task EndTurnUnderHeldCardAsync(SceneTree tree, object player, List<string> results)
     {
         await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
         await SetPlayerEnergyAsync(Sts2, player, 9m);
@@ -164,7 +152,7 @@ internal static partial class PortraitProof
         List<Control> holders = HandHolders(tree);
         if (endTurn == null || holders.Count == 0)
         {
-            results.Add("notes-end-turn no button or hand");
+            results.Add("end-turn no button or hand");
             return;
         }
         Vector2 over = CentreOf(endTurn);
@@ -181,7 +169,7 @@ internal static partial class PortraitProof
         }
         await WaitFramesAsync(tree, 20);
         string held = $"cardplay={InCardPlay(tree)} {EndTurnState(endTurn)}";
-        await TouchStepAsync(tree, "notes-end-turn-held", held, results);
+        await TouchStepAsync(tree, "end-turn-held", held, results);
         // Back down to the hand and let go there: the card goes back.
         for (int s = 1; s <= 8; s++)
         {
@@ -196,18 +184,18 @@ internal static partial class PortraitProof
         SendMouseMotion(tree.Root.GetFinalTransform() * over, Vector2.Zero, leftMask: false);
         await WaitFramesAsync(tree, 20);
         string free = $"cardplay={InCardPlay(tree)} hand={HandHolders(tree).Count} {EndTurnState(endTurn)}";
-        await TouchStepAsync(tree, "notes-end-turn-free", free, results);
+        await TouchStepAsync(tree, "end-turn-free", free, results);
         SendMouseMotion(tree.Root.GetFinalTransform() * new Vector2(540f, 600f), Vector2.Zero, leftMask: false);
         await WaitFramesAsync(tree, 20);
     }
 
     /// <summary>Wah Cho Ki held over the Waterfall Giant: its aiming arrow and the giant's powers.</summary>
-    private static async Task NotesAimAsync(SceneTree tree, object player, List<string> results)
+    private static async Task WaterfallAimAsync(SceneTree tree, object player, List<string> results)
     {
         await TrimHandToAsync(Sts2, player, ["WAH_CHO_KI", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
         await SetPlayerEnergyAsync(Sts2, player, 9m);
         await WaitFramesAsync(tree, 60);
-        List<Control> enemies = GetLivingEnemyNodes(tree, Sts2);
+        List<Control> enemies = GetLivingEnemyNodes(tree);
         List<Control> holders = HandHolders(tree);
         if (enemies.Count == 0 || holders.Count == 0) return;
         Control hitbox = (Control)enemies[0].GetType().GetProperty("Hitbox")!.GetValue(enemies[0])!;
@@ -224,7 +212,7 @@ internal static partial class PortraitProof
             await WaitFramesAsync(tree, 2);
         }
         await WaitFramesAsync(tree, 30);
-        await TouchStepAsync(tree, "notes-waterfall-aim", $"card={CardId(holders[0])} cardplay={InCardPlay(tree)} {DescribeCreatures(tree)}", results);
+        await TouchStepAsync(tree, "waterfall-aim", $"card={CardId(holders[0])} cardplay={InCardPlay(tree)} {DescribeCreatures(tree)}", results);
         for (int s = 1; s <= 10; s++)
         {
             Vector2 p = target.Lerp(start, s / 10f);
@@ -238,7 +226,7 @@ internal static partial class PortraitProof
     }
 
     /// <summary>The upgrade screen with a deck of 24: a drag that starts on a card scrolls, picks nothing; a tap still picks.</summary>
-    private static async Task NotesScrollAsync(SceneTree tree, object player, List<string> results)
+    private static async Task UpgradeScrollAsync(SceneTree tree, object player, List<string> results)
     {
         string[] fill = ["ANGER", "ARMAMENTS", "BLOODLETTING", "BURNING_PACT", "BODY_SLAM", "CORRUPTION", "BARRICADE", "BLUDGEON", "BASH", "CLOTHESLINE"];
         for (int i = 0; DeckCards(player).Count < 24; i++)
@@ -253,7 +241,7 @@ internal static partial class PortraitProof
         List<Control> cards = GridHolders((Control)screen);
         if (grid == null || cards.Count == 0)
         {
-            await TouchStepAsync(tree, "notes-scroll", $"no grid: grid={(grid == null ? "none" : grid.GetPath())} cards={cards.Count}", results);
+            await TouchStepAsync(tree, "scroll", $"no grid: grid={(grid == null ? "none" : grid.GetPath())} cards={cards.Count}", results);
             return;
         }
         Control scroll = grid.GetNodeOrNull<Control>("%ScrollContainer") ?? grid;
@@ -275,19 +263,19 @@ internal static partial class PortraitProof
         SendTouch(tree, to, pressed: false);
         await WaitFramesAsync(tree, 60);
         string after = $"scrollY={before:F0}->{scroll.Position.Y:F0} scrolls={PhoneTouchScroll.ScrollsStarted - scrolls} released={PhoneTouchScroll.PressesReleased} from=({from.X:F0},{from.Y:F0}) {UpgradeSelection(screen)}";
-        await TouchStepAsync(tree, "notes-scroll-from-card", after, results);
+        await TouchStepAsync(tree, "scroll-from-card", after, results);
 
         // A tap still picks a card.
         Control tapCard = GridHolders((Control)screen).Where(c => c.IsVisibleInTree()).OrderBy(c => Math.Abs(CentreOf(c).Y - 1200f)).First();
         await TapAsync(tree, CentreOf(tapCard));
         await WaitFramesAsync(tree, 40);
-        await TouchStepAsync(tree, "notes-scroll-tap", UpgradeSelection(screen), results);
+        await TouchStepAsync(tree, "scroll-tap", UpgradeSelection(screen), results);
         Call(StaticProp(GameType(ScreensNs + "Overlays.NOverlayStack"), "Instance")!, "Clear");
         await WaitFramesAsync(tree, 30);
     }
 
     /// <summary>The shop with two rows of relics: the first row of cards starts under the relic strip.</summary>
-    private static async Task NotesShopAsync(SceneTree tree, object player, List<string> results)
+    private static async Task ShopUnderStripAsync(SceneTree tree, object player, List<string> results)
     {
         player.GetType().GetProperty("Gold")!.SetValue(player, 999);
         await RunConsoleCmdAsync(Sts2, "RoomConsoleCmd", player, ["Shop"]);
@@ -302,7 +290,7 @@ internal static partial class PortraitProof
         float stripBottom = strip == null ? -1f : StripBottom(strip);
         List<Control> cards = ShopSlots(tree).Where(s => s.GetType().Name == "NMerchantCard").ToList();
         float cardTop = cards.Count == 0 ? -1f : cards.Min(c => CanvasTop(c));
-        await TouchStepAsync(tree, "notes-shop", $"relics={RelicCount(player)} stripBottom={stripBottom:F0} cardTop={cardTop:F0} clear={cardTop >= stripBottom}", results);
+        await TouchStepAsync(tree, "shop", $"relics={RelicCount(player)} stripBottom={stripBottom:F0} cardTop={cardTop:F0} clear={cardTop >= stripBottom}", results);
     }
 
     private static bool IsOrDerives(Type type, string name)

@@ -52,7 +52,7 @@ public sealed class InstalledBuildTests : IDisposable
         var installed = InstalledBuild.Read(_game)!;
         var profile = InstalledGame.Profile!;
         Assert.Equal(new InstalledBuild("", profile.Steam!.Manifest, 0, profile.Version, Tested: true), installed);
-        // The stamp the app used before profiles were a list, so an install that has warmed up does not do it again.
+        // A tested build warms up under its version's stamp, so an install that has warmed up on it does not do it again.
         Assert.Equal($"v{profile.Version}-full-game-integration-v1", installed.WarmupId);
     }
 

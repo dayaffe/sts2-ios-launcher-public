@@ -16,7 +16,6 @@ public static class SignOut
     public const string ConfirmLabel = "Sign out of Steam";
     public const string CancelLabel = "Cancel";
     public const string Working = "Signing out of Steam...";
-    public const string Question = "Sign out of Steam on this iPhone?\nThe game and your saves stay on this iPhone. To play again, you sign in again.";
 
     public static string QuestionFor(string device = "iPhone") =>
         $"Sign out of Steam on this {device}?\nThe game and your saves stay on this {device}. To play again, you sign in again.";

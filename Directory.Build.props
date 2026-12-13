@@ -8,6 +8,7 @@
     <PathMap>$(MSBuildThisFileDirectory)=/src/</PathMap>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release' Or '$(Configuration)' == 'ExportRelease'">
+    <Optimize>true</Optimize>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>

@@ -20,10 +20,11 @@ public static class SteamNetworkPolicy
         "steamserver.net"
     ];
 
-    // Steam Cloud keeps file contents with three storage providers and gives the signed-in client a
+    // Steam Cloud keeps file contents with several storage providers and gives the signed-in client a
     // signed address for each file, choosing the provider per file. Examples:
     // steamcloud-us-west3.s3.dualstack.us-west-2.amazonaws.com, steamcloud-tokyo / -us-west1 / -hk
-    // .storage.googleapis.com, steamcloudquincy / steamcloudlrstyo.blob.core.windows.net.
+    // .storage.googleapis.com, steamcloudquincy / steamcloudlrstyo.blob.core.windows.net, and the
+    // exact hosts in CloudStorageExactHosts.
     // This exception permits moving the signed-in player's own cloud saves only. It is not part of
     // IsAllowed: only two clients accept it (see CloudStorageAccess). The one made by
     // SteamHttpClient.CreateForCloudDownloads may GET from these hosts; the one made by
@@ -38,6 +39,17 @@ public static class SteamNetworkPolicy
         new(@"^steamcloud-[a-z0-9]+(?:-[a-z0-9]+)*\.storage\.googleapis\.com\z", RegexOptions.CultureInvariant),
         // Microsoft Azure Blob Storage (account names are at most 24 lowercase letters and digits)
         new(@"^steamcloud[a-z0-9]{1,14}\.blob\.core\.windows\.net\z", RegexOptions.CultureInvariant)
+    ];
+
+    // Hosts a Steam client log shows Steam Cloud handing out. Each is allowed by its exact name, as no
+    // log shows how Steam names its other buckets with these providers.
+    private static readonly string[] CloudStorageExactHosts =
+    [
+        // Alibaba Cloud OSS (Singapore and Hong Kong, transfer acceleration)
+        "steamcloud-sgp.oss-accelerate.aliyuncs.com",
+        "steamcloud-hkg.oss-accelerate.aliyuncs.com",
+        // Akamai
+        "steamusercontent-a.akamaihd.net"
     ];
 
     public static bool IsAllowedHost(string? host)
@@ -71,7 +83,9 @@ public static class SteamNetworkPolicy
             string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Fragment) && IsCloudStorageHost(uri.IdnHost);
     }
 
-    public static bool IsCloudStorageHost(string host) => CloudStorageHosts.Any(pattern => pattern.IsMatch(host));
+    public static bool IsCloudStorageHost(string host) =>
+        CloudStorageExactHosts.Contains(host, StringComparer.Ordinal) ||
+        CloudStorageHosts.Any(pattern => pattern.IsMatch(host));
 
     /// <summary>
     /// Formats scheme, host and port only for diagnostics (never path, query or signed tokens).

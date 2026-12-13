@@ -24,7 +24,7 @@ for project in STS2Mobile.Steam.Tests STS2Mobile.Platform.Tests ModWeaver.Tests 
     fi
     grep -E '^(Passed|Failed)!' "$log"
 done
-# A console app, so it can also run under NativeAOT (see its project file).
+# A console app, not a test project, so dotnet test does not run it.
 log=.work/logs/SteamWire.Tests.log
 if ! dotnet run --project tests/SteamWire.Tests > "$log" 2>&1; then
     echo "SteamWire.Tests failed. See $log" >&2

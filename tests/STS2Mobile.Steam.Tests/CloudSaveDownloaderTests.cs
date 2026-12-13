@@ -90,6 +90,20 @@ public class CloudSaveDownloaderTests
         Assert.Equal(0, requestedAfterFailure);
     }
 
+    [Fact]
+    public async Task ListAsyncForwardsRetryFlag()
+    {
+        var flags = new List<bool>();
+        var downloader = new CloudSaveDownloader(
+            (_, retry) => { flags.Add(retry); return Task.FromResult<IReadOnlyList<CloudFileInfo>>(_listed); },
+            (name, _) => Task.FromResult(_stored[name]));
+
+        await downloader.ListAsync(CancellationToken.None);
+        await downloader.ListAsync(CancellationToken.None, retry: false);
+
+        Assert.Equal([true, false], flags);
+    }
+
     private CloudSaveDownloader Downloader(Func<string, CancellationToken, Task<byte[]>> download) =>
         new(_ => Task.FromResult<IReadOnlyList<CloudFileInfo>>(_listed), download);
 

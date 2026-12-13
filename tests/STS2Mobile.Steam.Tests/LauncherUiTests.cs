@@ -32,14 +32,11 @@ public sealed class LauncherUiTests
 
         // Valid left-edge rightward swipe triggers back.
         swipe.OnTouchDown(0, 24, 500);
-        Assert.True(swipe.IsTracking);
         swipe.OnDrag(0, 140, 520);
         Assert.True(swipe.OnTouchUp(0, 240, 530));
-        Assert.False(swipe.IsTracking);
 
         // Mid-screen horizontal drag does not trigger back.
         swipe.OnTouchDown(0, 300, 500);
-        Assert.False(swipe.IsTracking);
         swipe.OnDrag(0, 560, 505);
         Assert.False(swipe.OnTouchUp(0, 620, 510));
 
@@ -51,18 +48,15 @@ public sealed class LauncherUiTests
         // Vertical scroll starting near the left edge cancels tracking.
         swipe.OnTouchDown(0, 30, 500);
         swipe.OnDrag(0, 80, 700);
-        Assert.False(swipe.IsTracking);
         Assert.False(swipe.OnTouchUp(0, 260, 720));
 
         // Multi-touch cancels tracking.
         swipe.OnTouchDown(0, 20, 500);
         swipe.OnTouchDown(1, 400, 500);
-        Assert.False(swipe.IsTracking);
         Assert.False(swipe.OnTouchUp(0, 260, 500));
 
         // Safe-area left inset widens the edge zone in landscape.
         swipe.OnTouchDown(0, 150, 400, leftSafeInset: 100);
-        Assert.True(swipe.IsTracking);
         Assert.True(swipe.OnTouchUp(0, 360, 420));
     }
 
@@ -83,8 +77,8 @@ public sealed class LauncherUiTests
         Assert.Equal("", home.Rows.Single(row => row.Label == EntryScreen.CloudSavesRow).Value);
         Assert.DoesNotContain("iPhone", home.Status);
 
-        var installed = new InstalledBuild(GameInstaller.BetaBranch, GameProfile.Current.Steam!.Manifest, 26909018, "0.114.0", Tested: true);
-        var build = new BranchBuild(GameInstaller.BetaBranch, 26909018, GameProfile.Current.Steam!.Manifest);
+        var installed = new InstalledBuild(GameInstaller.BetaBranch, GameProfile.Current.Steam!.Manifest, 27301894, "0.115.0", Tested: true);
+        var build = new BranchBuild(GameInstaller.BetaBranch, 27301894, GameProfile.Current.Steam!.Manifest);
         var version = VersionScreen.For(new VersionFacts(installed, new BuildsOnSteam(build, build), Device: device));
         Assert.Equal("On this iPad", version.Facts[0].Label);
         Assert.Contains("on this iPad", version.Facts.Single(f => f.Label == "Steam's Beta now").Value);
@@ -94,7 +88,7 @@ public sealed class LauncherUiTests
         Assert.Contains("this iPad has 1.0 GB", GameInstallMessages.Problem(check, "Beta", device));
         Assert.Contains("from this iPad?", GameInstallMessages.ConfirmDelete(2_000_000_000, device));
         Assert.Contains("on this iPad", GameInstallMessages.DeletedNoticeFor(device).Text);
-        Assert.Contains("for this iPad", GameInstallMessages.Downloaded(check with { Problem = GameVersionProblem.None }, "0.114.0", 1_000_000_000, device: device).Text);
+        Assert.Contains("for this iPad", GameInstallMessages.Downloaded(check with { Problem = GameVersionProblem.None }, "0.115.0", 1_000_000_000, device: device).Text);
         Assert.Contains("This iPad ran out of space", GameInstallMessages.Failure(new IOException("full", 28), device));
 
         Assert.Contains("this iPad", SignOut.QuestionFor(device));
@@ -128,14 +122,14 @@ public sealed class LauncherUiTests
         Assert.True(startPortrait.StartInPortrait);
         Assert.True(startPortrait.PortraitMode);
         Assert.True(startPortrait.PortraitDefault);
-        Assert.Contains("landscape", SettingsScreen.DisplayFooter(startPortrait));
+        Assert.Contains("landscape", SettingsScreen.ScreenFitHelp(startPortrait));
 
         var startLandscape = SettingsScreen.WithStartInPortrait(startPortrait, false);
         Assert.False(startLandscape.StartInPortrait);
         Assert.False(startLandscape.PortraitMode);
         Assert.False(startLandscape.PortraitDefault);
-        Assert.Contains("black side bars", SettingsScreen.DisplayFooter(startLandscape));
-        Assert.Contains("edge-to-edge", SettingsScreen.DisplayFooter(startLandscape with { ScreenFit = ScreenFit.FullScreen }));
+        Assert.Contains("black side bars", SettingsScreen.ScreenFitHelp(startLandscape));
+        Assert.Contains("edge-to-edge", SettingsScreen.ScreenFitHelp(startLandscape with { ScreenFit = ScreenFit.FullScreen }));
 
         var off = SettingsScreen.WithBatteryPresetIndex(PhoneGraphicsSettings.Default, 0);
         Assert.Equal(BatteryPreset.Off, off.Preset);
@@ -152,6 +146,8 @@ public sealed class LauncherUiTests
         Assert.False(SettingsScreen.IsResolutionPending(PhoneGraphicsSettings.Default, 2.0 / 3.0));
         Assert.True(SettingsScreen.IsResolutionPending(off, 2.0 / 3.0));
         Assert.Contains("Safe area", SettingsScreen.Summary(LauncherAppearanceMode.System, PhoneGraphicsSettings.Default));
+        Assert.Contains("Haptics On", SettingsScreen.Summary(LauncherAppearanceMode.System, PhoneGraphicsSettings.Default));
         Assert.Contains("Full screen", SettingsScreen.Summary(LauncherAppearanceMode.Dark, startPortrait with { ScreenFit = ScreenFit.FullScreen }));
+        Assert.Contains("Haptics Off", SettingsScreen.Summary(LauncherAppearanceMode.Dark, startPortrait with { HapticsEnabled = false }));
     }
 }

@@ -75,7 +75,7 @@ public sealed class ModPackPreparationTests : IDisposable
     [InlineData(".godot/extension_list.cfg", "res://native.gdextension")]
     [InlineData("Mod/uid_cache.bin", "1")]
     [InlineData("Launcher.tscn", "[gd_scene]")]
-    public void LibrariesAndFilesTheAppStartsWithAreStillRefused(string path, string data)
+    public void LibrariesAndFilesTheAppStartsWithAreRefused(string path, string data)
     {
         byte[] pack = TestPack.Build(("project.binary", Text("ECFG")), ("Mod/Window.cs", Text("\n")), (path, Text(data)));
         File.WriteAllBytes(Input, pack);
@@ -187,7 +187,7 @@ public sealed class ModPackPreparationTests : IDisposable
     }
 
     [Fact]
-    public void ResourceSchemePathsRemainSupported()
+    public void ResourceSchemePathsAreAccepted()
     {
         using var pack = new MemoryStream(TestPack.Build(("res://images/card.png", [1, 2, 3])));
         ModImport.CheckPack(pack);

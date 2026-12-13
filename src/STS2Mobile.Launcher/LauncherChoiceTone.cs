@@ -11,7 +11,7 @@ public enum LauncherChoiceTone
     Destructive,
 }
 
-/// <summary>Classifies confirmation button labels so security consents and destructive actions are visually distinct from routine primary actions.</summary>
+/// <summary>Picks the tone of a confirmation's first button from its label.</summary>
 public static class LauncherChoiceStyle
 {
     public static LauncherChoiceTone Classify(string firstLabel)

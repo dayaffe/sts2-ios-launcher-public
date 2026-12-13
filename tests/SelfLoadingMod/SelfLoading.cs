@@ -12,7 +12,7 @@ using Neighbour;
 
 namespace SelfLoading;
 
-// Every line the check looks for starts "SelfLoading:".
+// Every line it logs starts "SelfLoading:".
 [HarmonyPatch]
 internal static class MainMenuCreated
 {

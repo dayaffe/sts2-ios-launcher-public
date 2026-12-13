@@ -1,8 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Godot;
+using MegaCrit.Sts2.Core.Nodes;
 using STS2Mobile.Platform;
 
 namespace STS2Mobile.GameHost;
@@ -19,6 +21,7 @@ internal sealed class PortraitBetweenLayout
     public const string RewardsScreenTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.NRewardsScreen";
     public const string CardRewardTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.CardSelection.NCardRewardSelectionScreen";
     public const string CardGridTypeName = "MegaCrit.Sts2.Core.Nodes.Cards.NCardGrid";
+    public const string CardPileScreenTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.NCardPileScreen";
     public const string MerchantInventoryTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.Shops.NMerchantInventory";
     public const string FakeMerchantInventoryTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.Shops.NFakeMerchantInventory";
     public const string EventLayoutTypeName = "MegaCrit.Sts2.Core.Nodes.Events.NEventLayout";
@@ -27,27 +30,33 @@ internal sealed class PortraitBetweenLayout
     public const string BackButtonTypeName = "MegaCrit.Sts2.Core.Nodes.CommonUi.NBackButton";
     public const string EventOptionTypeName = "MegaCrit.Sts2.Core.Nodes.Events.NEventOptionButton";
     public const string RestSiteRoomTypeName = "MegaCrit.Sts2.Core.Nodes.Rooms.NRestSiteRoom";
+    public const string TreasureRoomTypeName = "MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom";
     public const string AncientDialogueLineTypeName = "MegaCrit.Sts2.Core.Nodes.Events.NAncientDialogueLine";
+    public const string TreasureRelicTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic.NTreasureRoomRelicCollection";
+    public const string AncientNameBannerTypeName = "MegaCrit.Sts2.Core.Nodes.NAncientNameBanner";
 
     public static readonly HashSet<string> WatchedTypeNames = new(StringComparer.Ordinal)
     {
         MapScreenTypeName, ProceedButtonTypeName, RewardsScreenTypeName, CardRewardTypeName, CardGridTypeName,
         MerchantInventoryTypeName, FakeMerchantInventoryTypeName, EventLayoutTypeName, MapFtueTypeName, AncientLayoutTypeName,
-        BackButtonTypeName, EventOptionTypeName, RestSiteRoomTypeName, AncientDialogueLineTypeName,
+        BackButtonTypeName, EventOptionTypeName, RestSiteRoomTypeName, AncientDialogueLineTypeName, TreasureRelicTypeName,
+        AncientNameBannerTypeName,
     };
 
-    // Card grids in portrait: two cards to a row at 1.8, each card 432 units (150 points) wide. The grid's
-    // cards are 240 units with 40 between, so a 540 unit scroll area holds two, 40 units from each side: a selected card grows
-    // to 300 and its cost badge still stays inside; the scrollbar sits in the right margin.
-    private const float GridScrollInsetLeft = 30f;
-    private const float GridScrollInsetRight = 30f;
-    private const float GridScrollbarLeft = -38f;
-    private const float GridScrollbarRight = -8f;
-    // The deck's sort buttons stand in one row above the cards (which start 180 units down the scroll area), 75 units tall.
-    private const float SortRowTop = 98f;
-    private const float SortRowHeight = 75f;
-    private const float SortRowGap = 6f;
-    private const float SortButtonPad = 4f;
+    // Full-width card grids in portrait (deck, draw/discard/exhaust piles, card view and card selection): three 240-unit
+    // cards per row at canvasWidth / 900 (1.2 on a 1080 canvas -> 288 units / 100 points wide) with two 40-unit gaps and
+    // space on the right for the scrollbar. A hovered holder caps at 0.88 so the rightmost card and its glow stay clear
+    // of the scrollbar.
+    private const float GridScrollInsetLeft = 20f;
+    private const float GridScrollInsetRight = 56f;
+    private const float GridScrollbarLeft = -34f;
+    private const float GridScrollbarRight = -4f;
+    private const float GridHoverScale = 0.88f;
+    // The bottom controls of grid screens (a selection's Confirm 346 canvas units above the bottom and Peek 278, the deck's Back
+    // and View Upgrades) sit under the grid: it ends above them and clips its cards there, so no card is drawn under a control
+    // and the last row scrolls fully above them.
+    private const float GridFooterHeight = 370f;
+    private const int GridBottomFontSize = 34;
     private const float AncientContentLift = 150f;
     private const float AncientNextEdgeMargin = 40f;
     // The ancients' dialogue lines are 800 wide in a 1000 wide column; in portrait they take the column's width.
@@ -56,7 +65,7 @@ internal sealed class PortraitBetweenLayout
     // The shop's slot panel is 1747 wide, but its slots sit between about x 300 and 1600 (panel-local) from y 150.
     private const float ShopContentLeft = 210f;
     private const float ShopContentRight = 1580f;
-    private const float ShopContentTop = 150f;
+    internal const float ShopContentTop = 150f;
     private const float ShopOpenY = 80f;
 
     // Event art keeps its subject left of centre on the desktop; this brings it to the middle of the portrait canvas.
@@ -69,10 +78,15 @@ internal sealed class PortraitBetweenLayout
     private const string HitPadHolderName = PhoneHitArea.HolderName;
     private const float LegendPillWidth = 230f;
     private const int LegendPillFontSize = 34;
+    private const int ReadableFontSize = 32;
+    private const float ProceedLabelWiden = 12f;
+    private const float MapLegendScale = 1.28f;
     private const float MapPointScale = 1.25f;
     private const float DrawingToolsScale = PortraitBands.MinTarget / 60f;
     private const float RewardsScale = 1.5f;
     private const float RewardsPivotY = 400f;
+    private const float TreasureRelicSingleScale = 1.45f;
+    private const float TreasureRelicGroupMaxScale = 1.40f;
     private const int EventTextFontSize = 32;
     private const float EventBottomMargin = 60f;
     private const float EventMaxLift = 400f;
@@ -88,17 +102,19 @@ internal sealed class PortraitBetweenLayout
     private const float CardRowSpacing = 350f;
     private const float RewardCardWidth = 300f;
     private const float RewardCardHeight = 422f;
-    private const float RewardMaxCardScale = 1.5f;
-    private const float GridScale = 1.8f;
     // The shared banner ("Choose a Card") is 162 units tall, 172 to 334 above the screen's middle; in portrait it rises to just
     // under the relic strip so the cards under it can grow.
     internal const float BannerTopOffset = 334f;
     internal const float BannerBottomOffset = 172f;
     private const float BannerContentGap = 16f;
 
-    private static readonly Color PillFillColor = new(24f / 255f, 37f / 255f, 45f / 255f, 0.94f);
-    private static readonly Color PillBorderColor = new(118f / 255f, 146f / 255f, 162f / 255f, 0.9f);
+    private static readonly Color PillFillColor = new(24f / 255f, 37f / 255f, 45f / 255f, 0.96f);
+    private static readonly Color PillPressedFillColor = new(18f / 255f, 29f / 255f, 36f / 255f, 0.98f);
+    private static readonly Color PillActiveFillColor = new(31f / 255f, 52f / 255f, 62f / 255f, 0.98f);
+    private static readonly Color PillBorderColor = new(152f / 255f, 174f / 255f, 186f / 255f, 0.92f);
+    private static readonly Color PillActiveBorderColor = new(235f / 255f, 240f / 255f, 242f / 255f, 0.98f);
     private static readonly Color PillTextColor = new(239f / 255f, 200f / 255f, 81f / 255f, 1f);
+    private static readonly Color PillShadowColor = new(0f, 0f, 0f, 0.55f);
 
     private readonly Dictionary<ulong, PortraitControlSnapshot> _snapshots = new();
     private readonly HashSet<ulong> _maps = new();
@@ -108,6 +124,8 @@ internal sealed class PortraitBetweenLayout
     private readonly Dictionary<ulong, List<ulong>> _laidOutRewardHolders = new();
     private readonly HashSet<ulong> _mapFtues = new();
     private readonly HashSet<ulong> _grids = new();
+    private readonly Dictionary<ulong, (Label Title, int MaxFont, Callable Leaving)> _gridTitles = new();
+    private readonly Dictionary<ulong, Callable> _pileInspectHandlers = new();
     private readonly Dictionary<ulong, TextureRect.StretchModeEnum> _stretchModes = new();
     private readonly HashSet<ulong> _hitAreaTargets = new();
     private readonly HashSet<ulong> _liftedAncientContents = new();
@@ -119,21 +137,33 @@ internal sealed class PortraitBetweenLayout
     private readonly HashSet<ulong> _scaledMapPoints = new();
     private readonly HashSet<ulong> _events = new();
     private readonly HashSet<ulong> _restSites = new();
+    private readonly HashSet<ulong> _restTwoRowContainers = new();
+    private readonly HashSet<ulong> _treasureRelics = new();
+    private readonly Dictionary<ulong, (ulong TweenId, float TargetY, ulong StartTicks)> _ancientTweens = new();
     private readonly Dictionary<ulong, int> _labelMaxFontSizes = new();
     private readonly Dictionary<ulong, int> _labelMinFontSizes = new();
     private readonly HashSet<ulong> _ancients = new();
     private readonly Dictionary<ulong, (bool Had, int Size)> _labelFontSizes = new();
     private readonly Dictionary<ulong, (bool Had, int Size)[]> _richFontSizes = new();
+    private readonly Dictionary<ulong, TextServer.AutowrapMode> _richWrapModes = new();
+    private readonly Dictionary<ulong, bool> _hiddenMerchantHands = new();
+    // Labels whose font limits portrait raises, refitted once the game's limits are back.
+    private readonly HashSet<ulong> _refitLabels = new();
+    private readonly HashSet<ulong> _ancientBanners = new();
+    // An ancient's name over its epithet: where the game put it and where it is drawn in portrait.
+    private readonly Dictionary<ulong, (float GameY, float PortraitY)> _ancientTitles = new();
     private bool _legendOpen;
 
-    // ---- entry points from PortraitLayout -------------------------------------------------------------------------------
+    public static Button? LegendPill(Control map) => map.GetNodeOrNull<Button>(LegendPillName);
 
-    private readonly HashSet<ulong> _loggedNodes = new();
-
-    public void ApplyNode(Control control, string typeName, float capHeight, float canvasHeight, float canvasWidth)
+    public void ApplyNode(
+        Control control,
+        string typeName,
+        float capHeight,
+        float canvasHeight,
+        float canvasWidth,
+        float relicBandHeight = PortraitBands.RelicBandHeight)
     {
-        if (_loggedNodes.Add(control.GetInstanceId()))
-            GD.Print($"Portrait between layout: {control.GetType().Name} {control.GetPath()}");
         switch (typeName)
         {
             case MapScreenTypeName:
@@ -143,6 +173,7 @@ internal sealed class PortraitBetweenLayout
             case ProceedButtonTypeName:
                 _proceedButtons.Add(control.GetInstanceId());
                 EnsureHitPad(control, 0f, PortraitBands.MinTarget);
+                LayoutProceedLabel(control);
                 break;
             case BackButtonTypeName:
                 EnsureHitPad(control, 0f, PortraitBands.MinTarget);
@@ -157,13 +188,17 @@ internal sealed class PortraitBetweenLayout
                 _restSites.Add(control.GetInstanceId());
                 break;
             case RewardsScreenTypeName:
-                LayoutRewardsPortrait(control);
+                LayoutRewardsPortrait(control, canvasHeight);
+                break;
+            case TreasureRelicTypeName:
+                _treasureRelics.Add(control.GetInstanceId());
+                UpdateTreasureRelicPortrait(control, canvasWidth);
                 break;
             case CardRewardTypeName:
-                _cardRewards.Add(control.GetInstanceId());
+                TrackCardReward(control);
                 break;
             case CardGridTypeName:
-                LayoutCardGridPortrait(control, capHeight, canvasHeight, canvasWidth);
+                LayoutCardGridPortrait(control, capHeight, canvasHeight, canvasWidth, relicBandHeight);
                 if (control.GetType().FullName == CardGridTypeName) _grids.Add(control.GetInstanceId());
                 break;
             case AncientLayoutTypeName:
@@ -172,10 +207,11 @@ internal sealed class PortraitBetweenLayout
                 break;
             case MerchantInventoryTypeName:
                 _shops.Add(control.GetInstanceId());
-                UpdateShopPortrait(control, capHeight, new Vector2(canvasWidth, canvasHeight));
+                UpdateShopPortrait(control, capHeight, new Vector2(canvasWidth, canvasHeight), relicBandHeight);
                 break;
             case FakeMerchantInventoryTypeName:
-                LayoutMerchantInventoryPortrait(control, capHeight, canvasWidth);
+                LayoutMerchantInventoryPortrait(control, capHeight, canvasWidth, relicBandHeight);
+                HideMerchantHandPortrait(control);
                 _fakeShops.Add(control.GetInstanceId());
                 break;
             case EventLayoutTypeName:
@@ -183,6 +219,10 @@ internal sealed class PortraitBetweenLayout
                 break;
             case MapFtueTypeName:
                 _mapFtues.Add(control.GetInstanceId());
+                break;
+            case AncientNameBannerTypeName:
+                _ancientBanners.Add(control.GetInstanceId());
+                KeepAncientEpithetReadable(control);
                 break;
         }
     }
@@ -192,7 +232,7 @@ internal sealed class PortraitBetweenLayout
     /// portrait size here, because the game measures them for the column's slide in the frame they are added.
     /// Returns whether it changed anything.
     /// </summary>
-    public bool LayoutOnAdd(Control control)
+    public bool LayoutOnAdd(Control control, Window? root = null)
     {
         string? typeName = control.GetType().FullName;
         if (typeName == AncientDialogueLineTypeName)
@@ -205,6 +245,32 @@ internal sealed class PortraitBetweenLayout
             LayoutAncientOptionPortrait(control);
             return true;
         }
+        if (typeName == CardRewardTypeName)
+        {
+            TrackCardReward(control);
+            return true;
+        }
+        if (typeName == RewardsScreenTypeName && control.GetNodeOrNull<Control>("Rewards") is { } rewardsWindow)
+        {
+            // Capture and size before NOverlayStack.Push calls AfterOverlayShown, which starts the position:y slide-in
+            // tween; applying at Ready ensures the panel opens at its full height without jumping later.
+            Capture(rewardsWindow, captureVisible: false);
+            if (rewardsWindow.GetNodeOrNull<Control>("%RewardContainerMask") is { } mask)
+                Capture(mask, captureVisible: false);
+            ulong screenId = control.GetInstanceId();
+            ulong rootId = root != null && GodotObject.IsInstanceValid(root) ? root.GetInstanceId() : 0;
+            void ApplyRewardsReady()
+            {
+                if (!SafeAreaCanvas.IsPortrait) return;
+                if (GodotObject.InstanceFromId(screenId) is not Control scr || !GodotObject.IsInstanceValid(scr) || !scr.IsInsideTree()) return;
+                Window? win = rootId != 0 && GodotObject.InstanceFromId(rootId) is Window w && GodotObject.IsInstanceValid(w) ? w : scr.GetWindow();
+                float height = win != null ? Math.Max(win.GetVisibleRect().Size.Y, SafeAreaCanvas.MinPortraitHeight) : SafeAreaCanvas.MinPortraitHeight;
+                LayoutRewardsPortrait(scr, height);
+            }
+            if (control.IsNodeReady()) ApplyRewardsReady();
+            else control.Connect(Node.SignalName.Ready, Callable.From(ApplyRewardsReady), (uint)GodotObject.ConnectFlags.OneShot);
+            return true;
+        }
         return false;
     }
 
@@ -215,21 +281,18 @@ internal sealed class PortraitBetweenLayout
         return false;
     }
 
-    public void OnProcessFrame(Window root, float capHeight)
+    public void OnProcessFrame(Window root, float capHeight, float relicBandHeight = PortraitBands.RelicBandHeight)
     {
         Vector2 canvas = root.GetVisibleRect().Size;
         foreach (ulong id in _maps)
             if (GodotObject.InstanceFromId(id) is Control map && GodotObject.IsInstanceValid(map) && map.IsVisibleInTree())
-                UpdateMapPortrait(map, root, canvas);
-        foreach (ulong id in _proceedButtons)
-            if (GodotObject.InstanceFromId(id) is Control button && GodotObject.IsInstanceValid(button) && button.IsVisibleInTree())
-                UpdateProceedButtonPortrait(button, canvas);
+                UpdateMapPortrait(map, root, canvas, capHeight, relicBandHeight);
         foreach (ulong id in _cardRewards)
             if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen) && screen.IsInsideTree())
-                UpdateCardRewardPortrait(screen, canvas, capHeight);
+                UpdateCardRewardPortrait(screen, canvas, capHeight, relicBandHeight);
         foreach (ulong id in _grids)
             if (GodotObject.InstanceFromId(id) is Control grid && GodotObject.IsInstanceValid(grid) && grid.IsVisibleInTree())
-                KeepGridColumnsPortrait(grid);
+                KeepGridColumnsPortrait(grid, capHeight, canvas.Y, canvas.X, relicBandHeight);
         foreach (ulong id in _mapFtues)
             if (GodotObject.InstanceFromId(id) is Control ftue && GodotObject.IsInstanceValid(ftue) && ftue.IsVisibleInTree())
                 KeepMapFtueOnScreen(ftue, canvas);
@@ -241,26 +304,46 @@ internal sealed class PortraitBetweenLayout
                 UpdateRestSitePortrait(room, canvas);
         foreach (ulong id in _ancients)
             if (GodotObject.InstanceFromId(id) is Control ancient && GodotObject.IsInstanceValid(ancient) && ancient.IsVisibleInTree())
-                KeepAncientOptionsInside(ancient);
+                KeepAncientOptionsInside(ancient, canvas.Y);
+        foreach (ulong id in _treasureRelics)
+            if (GodotObject.InstanceFromId(id) is Control treasure && GodotObject.IsInstanceValid(treasure) && treasure.IsVisibleInTree())
+                UpdateTreasureRelicPortrait(treasure, canvas.X);
+        foreach (ulong id in _ancientBanners)
+            if (GodotObject.InstanceFromId(id) is Control banner && GodotObject.IsInstanceValid(banner) && banner.IsInsideTree())
+                KeepAncientEpithetReadable(banner);
         foreach (ulong id in _shops)
             if (GodotObject.InstanceFromId(id) is Control shop && GodotObject.IsInstanceValid(shop) && shop.IsVisibleInTree())
-                UpdateShopPortrait(shop, capHeight, canvas);
+                UpdateShopPortrait(shop, capHeight, canvas, relicBandHeight);
         foreach (ulong id in _fakeShops)
-            if (GodotObject.InstanceFromId(id) is Control shop && GodotObject.IsInstanceValid(shop) && shop.IsInsideTree() &&
-                shop.GetNodeOrNull<Control>("%SlotsContainer") is { } slots)
-                KeepClosedShopOutOfSight(shop, slots);
+            if (GodotObject.InstanceFromId(id) is Control shop && GodotObject.IsInstanceValid(shop) && shop.IsInsideTree())
+            {
+                HideMerchantHandPortrait(shop);
+                if (shop.GetNodeOrNull<Control>("%SlotsContainer") is { } slots)
+                    KeepClosedShopOutOfSight(shop, slots);
+            }
     }
 
     public void RestoreLandscape()
     {
-        foreach (ulong id in _cardRewards)
+        foreach ((ulong id, List<ulong> order) in _laidOutRewardHolders)
             if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen))
-                RestoreCardRewardLandscape(screen);
+                RestoreCardRewardLandscape(screen, order);
         _laidOutRewardHolders.Clear();
+
+        foreach (ulong id in _gridTitles.Keys.ToArray()) RestoreGridCardTitle(id);
+        foreach (ulong id in _pileInspectHandlers.Keys.ToArray()) UnwirePileInspect(id);
+        foreach (ulong id in _grids)
+            if (GodotObject.InstanceFromId(id) is Control grid && grid.GetParent() is Control host)
+                host.GetNodeOrNull<PortraitDeckSort>(PortraitDeckSort.NodeName)?.Restore(grid);
 
         foreach ((ulong id, PortraitControlSnapshot snapshot) in _snapshots)
             if (GodotObject.InstanceFromId(id) is Control control && GodotObject.IsInstanceValid(control))
                 snapshot.Restore(control);
+        foreach (ulong id in _restTwoRowContainers)
+            if (GodotObject.InstanceFromId(id) is Container container && GodotObject.IsInstanceValid(container))
+                container.QueueSort();
+        _restTwoRowContainers.Clear();
+        _ancientTweens.Clear();
         foreach ((ulong id, TextureRect.StretchModeEnum mode) in _stretchModes)
             if (GodotObject.InstanceFromId(id) is TextureRect rect && GodotObject.IsInstanceValid(rect))
                 rect.StretchMode = mode;
@@ -294,6 +377,10 @@ internal sealed class PortraitBetweenLayout
         foreach (ulong id in _shops.Concat(_fakeShops))
             if (GodotObject.InstanceFromId(id) is Control shop && GodotObject.IsInstanceValid(shop))
                 RestoreShopLandscape(shop);
+        foreach ((ulong id, bool wasVisible) in _hiddenMerchantHands)
+            if (GodotObject.InstanceFromId(id) is CanvasItem hand && GodotObject.IsInstanceValid(hand))
+                hand.Visible = wasVisible;
+        _hiddenMerchantHands.Clear();
         foreach (ulong id in _liftedAncientContents)
             if (GodotObject.InstanceFromId(id) is Control content && GodotObject.IsInstanceValid(content))
                 content.Position += new Vector2(0f, AncientContentLift);
@@ -335,6 +422,18 @@ internal sealed class PortraitBetweenLayout
             }
         }
         _richFontSizes.Clear();
+        foreach ((ulong id, TextServer.AutowrapMode mode) in _richWrapModes)
+            if (GodotObject.InstanceFromId(id) is RichTextLabel label && GodotObject.IsInstanceValid(label))
+                label.AutowrapMode = mode;
+        _richWrapModes.Clear();
+        foreach ((ulong id, (float GameY, float PortraitY) placed) in _ancientTitles)
+            if (GodotObject.InstanceFromId(id) is Control title && GodotObject.IsInstanceValid(title))
+                title.Position = new Vector2(title.Position.X, placed.GameY);
+        _ancientTitles.Clear();
+        foreach (ulong id in _refitLabels)
+            if (GodotObject.InstanceFromId(id) is Control label && GodotObject.IsInstanceValid(label) && label.IsInsideTree())
+                label.Call("AdjustFontSize");
+        _refitLabels.Clear();
     }
 
     public void PruneDead()
@@ -346,6 +445,8 @@ internal sealed class PortraitBetweenLayout
         _cardRewards.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _mapFtues.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _grids.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        foreach (ulong id in _gridTitles.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _gridTitles.Remove(id);
+        foreach (ulong id in _pileInspectHandlers.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _pileInspectHandlers.Remove(id);
         foreach (ulong id in _stretchModes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _stretchModes.Remove(id);
         foreach (ulong id in _laidOutRewardHolders.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList())
             _laidOutRewardHolders.Remove(id);
@@ -355,19 +456,25 @@ internal sealed class PortraitBetweenLayout
         _shops.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _fakeShops.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         foreach (ulong id in _shopModes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _shopModes.Remove(id);
+        foreach (ulong id in _shopGroupFilters.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _shopGroupFilters.Remove(id);
         _hitPadHolders.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _scaledMapPoints.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _events.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _restSites.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _restTwoRowContainers.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _treasureRelics.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _ancients.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        foreach (ulong id in _ancientTweens.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _ancientTweens.Remove(id);
         foreach (ulong id in _mapPointLayouts.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _mapPointLayouts.Remove(id);
         foreach (ulong id in _labelMaxFontSizes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _labelMaxFontSizes.Remove(id);
         foreach (ulong id in _labelMinFontSizes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _labelMinFontSizes.Remove(id);
         foreach (ulong id in _labelFontSizes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _labelFontSizes.Remove(id);
         foreach (ulong id in _richFontSizes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _richFontSizes.Remove(id);
+        foreach (ulong id in _richWrapModes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _richWrapModes.Remove(id);
+        _refitLabels.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _ancientBanners.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        foreach (ulong id in _ancientTitles.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _ancientTitles.Remove(id);
     }
-
-    // ---- Spire Map ------------------------------------------------------------------------------------------------------
 
     private void LayoutMapPortrait(Control map, float canvasHeight, float canvasWidth)
     {
@@ -402,22 +509,35 @@ internal sealed class PortraitBetweenLayout
         {
             Capture(legend, captureVisible: true);
             legend.PivotOffset = Vector2.Zero;
-            legend.Scale = new Vector2(0.8f, 0.8f);
+            legend.Scale = new Vector2(MapLegendScale, MapLegendScale);
             legend.Visible = _legendOpen;
         }
         EnsureLegendPill(map).Visible = true;
+        UpdateDrawingToolsPortrait(map, canvasHeight);
+    }
 
-        // The draw, erase and clear buttons are 60 units (21 points) in a bar at the bottom left, with nothing beside it
-        // up to the Share button: the whole bar grows from its bottom left corner until each button is 44 points.
-        if (map.GetNodeOrNull<Control>("%DrawingTools") is { } tools)
+    private void UpdateDrawingToolsPortrait(Control map, float canvasHeight)
+    {
+        // The draw, erase and clear buttons are 60 units (21 points) in a bar at the bottom left: scale up from its
+        // bottom-left corner until each button is 44 points, lifted above the Home indicator.
+        if (map.GetNodeOrNull<Control>("%DrawingTools") is not { } tools) return;
+        PortraitControlSnapshot snap = Capture(tools, captureVisible: false);
+        float safeBottom = SafeCanvasBottom(tools, canvasHeight);
+        float bottomInset = Math.Max(0f, canvasHeight - safeBottom);
+        float bottomMargin = Math.Max(-snap.InitialOffsetBottom, bottomInset + 10f);
+        float height = snap.InitialOffsetBottom - snap.InitialOffsetTop;
+        tools.PivotOffset = new Vector2(0f, tools.Size.Y > 1f ? tools.Size.Y : height);
+        tools.Scale = new Vector2(DrawingToolsScale, DrawingToolsScale);
+        float targetBottom = -bottomMargin;
+        float targetTop = targetBottom - height;
+        if (Math.Abs(tools.OffsetBottom - targetBottom) > 0.5f || Math.Abs(tools.OffsetTop - targetTop) > 0.5f)
         {
-            Capture(tools, captureVisible: false);
-            tools.PivotOffset = new Vector2(0f, tools.Size.Y);
-            tools.Scale = new Vector2(DrawingToolsScale, DrawingToolsScale);
+            tools.OffsetTop = targetTop;
+            tools.OffsetBottom = targetBottom;
         }
     }
 
-    private void UpdateMapPortrait(Control map, Window root, Vector2 canvas)
+    private void UpdateMapPortrait(Control map, Window root, Vector2 canvas, float capHeight, float relicBandHeight)
     {
         // The game's scroll limits (-600..1800) were made for a 1080-tall canvas; keep its target inside the portrait range.
         MapScrollRange range = MapScrollLimits(map, root);
@@ -442,21 +562,29 @@ internal sealed class PortraitBetweenLayout
         if (map.GetNodeOrNull<Control>("TheMap") is { } theMap && theMap.Position.X != shiftX)
             theMap.Position = new Vector2(shiftX, theMap.Position.Y);
         UpdateMapPointsPortrait(map);
+        MapRouteContrast.Apply(map);
         // The Share button sets its own scale whenever it is touched, so it keeps its picture and gets a taller hit area.
         // Done here and not when the map is laid out: the layout runs as the map enters the tree, before its children have.
         if (map.GetNodeOrNull<Control>("%ShareButton") is { } share && share.IsVisibleInTree())
+        {
             EnsureHitPad(share, 0f, PortraitBands.MinTarget);
+            // "Share" fits its 112-unit box at 11 pt; a longer word widens the button.
+            if (share.GetNodeOrNull<Control>("%Label") is { } shareLabel)
+                SetFontLimits(shareLabel, ReadableFontSize, ReadableFontSize);
+        }
 
-        (float bandTop, _) = VisibleBand(root);
+        float pillTop = capHeight + PortraitBands.RunContentTopForRelics(relicBandHeight) + 12f;
         Button pill = EnsureLegendPill(map);
+        ApplyLegendPillStyle(pill, _legendOpen);
         pill.Visible = true;
-        pill.Position = new Vector2(canvas.X - pill.Size.X - 20f, bandTop - 40f);
+        pill.Position = new Vector2(canvas.X - pill.Size.X - 20f, pillTop);
         if (map.GetNodeOrNull<Control>("%MapLegend") is { } legend)
         {
             legend.Visible = _legendOpen;
-            legend.Scale = new Vector2(0.8f, 0.8f);
-            legend.Position = new Vector2(canvas.X - legend.Size.X * 0.8f - 16f, pill.Position.Y + pill.Size.Y + 13f);
+            legend.Scale = new Vector2(MapLegendScale, MapLegendScale);
+            legend.Position = new Vector2(canvas.X - legend.Size.X * MapLegendScale - 16f, pill.Position.Y + pill.Size.Y + 13f);
         }
+        UpdateDrawingToolsPortrait(map, canvas.Y);
     }
 
     /// <summary>
@@ -539,13 +667,6 @@ internal sealed class PortraitBetweenLayout
     private Button EnsureLegendPill(Control map)
     {
         if (map.GetNodeOrNull<Button>(LegendPillName) is { } existing) return existing;
-        var style = new StyleBoxFlat
-        {
-            BgColor = PillFillColor,
-            BorderColor = PillBorderColor,
-            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 63, CornerRadiusTopRight = 63, CornerRadiusBottomLeft = 63, CornerRadiusBottomRight = 63,
-        };
         var pill = new Button
         {
             Name = LegendPillName,
@@ -554,8 +675,7 @@ internal sealed class PortraitBetweenLayout
             FocusMode = Control.FocusModeEnum.None,
             MouseFilter = Control.MouseFilterEnum.Stop,
         };
-        foreach (string state in new[] { "normal", "hover", "pressed", "focus", "disabled" })
-            pill.AddThemeStyleboxOverride(state, style);
+        ApplyLegendPillStyle(pill, _legendOpen);
         string header = map.GetNodeOrNull<Label>("MapLegend/Header")?.Text ?? "Legend";
         var label = new Label
         {
@@ -567,32 +687,79 @@ internal sealed class PortraitBetweenLayout
         };
         label.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         label.AddThemeColorOverride("font_color", PillTextColor);
-        label.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.65f));
+        label.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.72f));
         label.AddThemeConstantOverride("outline_size", 8);
         label.AddThemeFontSizeOverride("font_size", LegendPillFontSize);
         if (ResourceLoader.Exists("res://themes/kreon_bold_glyph_space_one.tres") &&
             ResourceLoader.Load<Font>("res://themes/kreon_bold_glyph_space_one.tres") is { } kreon)
             label.AddThemeFontOverride("font", kreon);
         pill.AddChild(label);
-        pill.Pressed += () => _legendOpen = !_legendOpen;
+        pill.Pressed += () =>
+        {
+            _legendOpen = !_legendOpen;
+            ApplyLegendPillStyle(pill, _legendOpen);
+            PhoneHaptics.LightTap();
+        };
         map.AddChild(pill);
         return pill;
     }
 
-    // ---- Proceed button (rewards, shop, rest site, treasure) ------------------------------------------------------------
+    private static void ApplyLegendPillStyle(Button pill, bool open)
+    {
+        Color bg = open ? PillActiveFillColor : PillFillColor;
+        Color border = open ? PillActiveBorderColor : PillBorderColor;
+        StyleBoxFlat normalBox = MakeLegendBox(bg, border, open ? 3 : 2);
+        StyleBoxFlat pressedBox = MakeLegendBox(PillPressedFillColor, PillActiveBorderColor, 3);
+        pill.AddThemeStyleboxOverride("normal", normalBox);
+        pill.AddThemeStyleboxOverride("hover", normalBox);
+        pill.AddThemeStyleboxOverride("pressed", pressedBox);
+        pill.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        pill.AddThemeStyleboxOverride("disabled", normalBox);
+    }
+
+    private static StyleBoxFlat MakeLegendBox(Color bg, Color border, int borderWidth) => new()
+    {
+        BgColor = bg,
+        BorderColor = border,
+        BorderWidthLeft = borderWidth,
+        BorderWidthTop = borderWidth,
+        BorderWidthRight = borderWidth,
+        BorderWidthBottom = borderWidth,
+        CornerRadiusTopLeft = 20,
+        CornerRadiusTopRight = 20,
+        CornerRadiusBottomLeft = 20,
+        CornerRadiusBottomRight = 20,
+        ShadowColor = PillShadowColor,
+        ShadowSize = 8,
+    };
 
     private static void UpdateProceedButtonPortrait(Control button, Vector2 canvas)
     {
-        // ShowPos is a fraction of the canvas (1583/1920 across), which leaves the button partly off the narrow portrait edge.
-        if (button.GetType().GetField("_animTween", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(button) is Tween { } tween &&
-            tween.IsValid() && tween.IsRunning())
+        // The combat room's button is PortraitCombatLayout's, and the treasure room's Skip sits in PhoneChoiceConfirm's
+        // Skip/Choose row.
+        if (IsInLayout(button, PortraitCombatLayout.CombatRoomTypeName) ||
+            (IsInLayout(button, TreasureRoomTypeName) && button.GetType().GetProperty("IsSkip")?.GetValue(button) is true))
             return;
-        float width = button.Size.X * button.Scale.X;
-        if (button.Position.X >= canvas.X - 1f || button.Position.X + width <= canvas.X - 16f) return;
-        button.Position = new Vector2(canvas.X - width - 24f, button.Position.Y);
+        // ShowPos is a fraction of the canvas (1583/1920 across), which leaves the button partly off the narrow portrait edge.
+        float y = ProceedButtonSlide.GameShowPos(button)?.Y ?? button.Position.Y;
+        ProceedButtonSlide.Step(button, new Vector2(canvas.X - button.Size.X - 24f, y), (float)button.GetProcessDeltaTime());
     }
 
-    private static void RestoreProceedButtonLandscape(Control button)
+    /// <summary>
+    /// The game fits the label to a 179-unit box between 24 and 34 units, so "Skip Rewards" would be drawn at 29 (10 pt). The box
+    /// widens into the button's picture so that label fits at 11 pt; a longer one stays at 11 pt and runs past it.
+    /// </summary>
+    private void LayoutProceedLabel(Control button)
+    {
+        if (button.GetNodeOrNull<Control>("%Label") is not { } label || label.Get("MaxFontSize").VariantType != Variant.Type.Int) return;
+        PortraitControlSnapshot snap = Capture(label, captureVisible: false);
+        label.OffsetLeft = snap.InitialOffsetLeft - ProceedLabelWiden;
+        label.OffsetRight = snap.InitialOffsetRight + ProceedLabelWiden;
+        int gameMax = _labelMaxFontSizes.TryGetValue(label.GetInstanceId(), out int kept) ? kept : label.Get("MaxFontSize").AsInt32();
+        SetFontLimits(label, ReadableFontSize, Math.Max(ReadableFontSize, gameMax));
+    }
+
+    internal static void RestoreProceedButtonLandscape(Control button)
     {
         bool enabled = button.GetType().GetProperty("IsEnabled")?.GetValue(button) is true;
         PropertyInfo? pos = button.GetType().GetProperty(enabled ? "ShowPos" : "HidePos", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -600,23 +767,53 @@ internal sealed class PortraitBetweenLayout
             button.Position = target;
     }
 
-    // ---- Spoils screen --------------------------------------------------------------------------------------------------
-
-    private void LayoutRewardsPortrait(Control screen)
+    private void LayoutRewardsPortrait(Control screen, float canvasHeight)
     {
         if (screen.GetNodeOrNull<Control>("Rewards") is not { } window) return;
-        Capture(window, captureVisible: false);
+        PortraitControlSnapshot snap = Capture(window, captureVisible: false);
         // The Loot panel is 526 wide with a 652 wide banner and rows of 402 x 86 units: at 1.5 the banner is 978 of the
-        // canvas's 1080 and a row is 129 units (44 points) with 12 point text. The list is part of the panel, so as many
-        // rows show as before and the rest scroll. The pivot is below the middle so the panel grows more up than down and
-        // its list stays clear of the Proceed button.
-        window.PivotOffset = new Vector2(window.Size.X / 2f, RewardsPivotY);
+        // canvas's 1080 and a row is 129 units (44 points) with 12 point text. Extend the panel and its mask downward into
+        // the spare portrait height above ProceedButton so 5+ reward rows show unclipped.
+        float baseHeight = snap.InitialOffsetBottom - snap.InitialOffsetTop;
+        float safeBottom = SafeCanvasBottom(screen, canvasHeight);
+        float extra = PortraitBetweenMath.ComputePortraitRewardsExtraHeight(
+            canvasHeight, safeBottom, RewardsScale, baseHeight, snap.InitialOffsetTop, RewardsPivotY);
+        if (extra > 0.5f)
+        {
+            // Preserve window.OffsetTop so an active position:y slide-in tween keeps the full extended height.
+            window.OffsetBottom = window.OffsetTop + baseHeight + extra;
+            if (window.GetNodeOrNull<Control>("%RewardContainerMask") is { } mask)
+            {
+                PortraitControlSnapshot maskSnap = Capture(mask, captureVisible: false);
+                // The mask is centred vertically on Rewards, so extending Rewards's bottom by extra shifts its centre down by extra/2.
+                mask.OffsetTop = maskSnap.InitialOffsetTop - extra * 0.5f;
+                mask.OffsetBottom = maskSnap.InitialOffsetBottom + extra * 0.5f;
+            }
+        }
+        float width = window.Size.X > 1f ? window.Size.X : snap.InitialOffsetRight - snap.InitialOffsetLeft;
+        window.PivotOffset = new Vector2(width / 2f, RewardsPivotY);
         window.Scale = new Vector2(RewardsScale, RewardsScale);
     }
 
-    // ---- Card reward: 2 x 2 grid ----------------------------------------------------------------------------------------
+    private void UpdateTreasureRelicPortrait(Control screen, float canvasWidth)
+    {
+        if (screen.GetNodeOrNull<Control>("Container") is not { } container || container.Size.X <= 1f) return;
+        float scale = TreasureRelicSingleScale;
+        if (container.GetNodeOrNull<Control>("Layout4") is { Visible: true })
+            scale = Math.Min(TreasureRelicGroupMaxScale, (canvasWidth - 80f) / 776f);
+        else if (container.GetNodeOrNull<Control>("Layout3") is { Visible: true })
+            scale = Math.Min(TreasureRelicGroupMaxScale, (canvasWidth - 80f) / 551f);
+        else if (container.GetNodeOrNull<Control>("Layout2") is { Visible: true })
+            scale = Math.Min(TreasureRelicGroupMaxScale, (canvasWidth - 80f) / 486f);
 
-    private void UpdateCardRewardPortrait(Control screen, Vector2 canvas, float capHeight)
+        Capture(container, captureVisible: false);
+        Vector2 pivot = container.Size * 0.5f;
+        var target = new Vector2(scale, scale);
+        if (!container.PivotOffset.IsEqualApprox(pivot)) container.PivotOffset = pivot;
+        if (!container.Scale.IsEqualApprox(target)) container.Scale = target;
+    }
+
+    private void UpdateCardRewardPortrait(Control screen, Vector2 canvas, float capHeight, float relicBandHeight)
     {
         Type type = screen.GetType();
         if (type.GetField("_completionSource", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(screen) is { } source &&
@@ -627,35 +824,21 @@ internal sealed class PortraitBetweenLayout
         if (holders.Count == 0) return;
 
         float centreY = canvas.Y / 2f;
-        float lift = BannerLift(canvas, capHeight);
+        float lift = BannerLift(canvas, capHeight, relicBandHeight);
         LiftBanner(screen.GetNodeOrNull<Control>("UI/Banner"), canvas, lift, _liftedBanners);
         float bannerBottom = centreY - BannerBottomOffset - lift;
-        // Choose and Skip are 44 points tall in portrait (PortraitOverlayLayout grows them).
+        // Choose and Skip are 44 points tall in portrait (PortraitOverlayLayout grows them); keep clear of the Home indicator.
         float altHeight = PortraitBands.MinTarget;
-        float bottomLimit = canvas.Y - 120f - altHeight - 30f;
-        int rows = holders.Count <= 2 ? 1 : (holders.Count + 1) / 2;
-        const float gapX = 48f, gapY = 40f;
-        float maxScaleByHeight = ((bottomLimit - (bannerBottom + 30f)) - (rows - 1) * gapY) / (rows * RewardCardHeight);
-        float maxScaleByWidth = (canvas.X - 60f - gapX) / (2f * RewardCardWidth);
-        float cardScale = Math.Min(RewardMaxCardScale, Math.Min(maxScaleByHeight, maxScaleByWidth));
+        float safeBottom = SafeCanvasBottom(screen, canvas.Y);
+        PortraitRewardLayout layout = PortraitBetweenMath.ComputePortraitRewardLayout(
+            holders.Count, canvas.X, canvas.Y, bannerBottom, safeBottom, altHeight, RewardCardWidth, RewardCardHeight);
         float holderScale = 0.8f;
-        float rowScale = cardScale / holderScale;
-
-        float blockHeight = rows * RewardCardHeight * cardScale + (rows - 1) * gapY;
-        float blockCentreY = bannerBottom + 30f + blockHeight / 2f;
+        float rowScale = layout.CardScale / holderScale;
 
         Capture(row, captureVisible: false);
         row.Scale = new Vector2(rowScale, rowScale);
-        row.OffsetTop = blockCentreY - centreY;
+        row.OffsetTop = layout.BlockCentreY - centreY;
         row.OffsetBottom = row.OffsetTop;
-
-        if (screen.GetNodeOrNull<Control>("UI/RewardAlternatives") is { } alts)
-        {
-            Capture(alts, captureVisible: false);
-            float top = blockCentreY + blockHeight / 2f + 30f - centreY;
-            alts.OffsetTop = top;
-            alts.OffsetBottom = top + altHeight;
-        }
 
         // A card keeps its slot: the game moves a hovered card to the end of the row so it draws on top, so the
         // row's child order is not the cards' order. Slots follow the game's options (the card each holder shows), and a holder
@@ -663,6 +846,55 @@ internal sealed class PortraitBetweenLayout
         ulong screenId = screen.GetInstanceId();
         if (!_laidOutRewardHolders.TryGetValue(screenId, out List<ulong>? order))
             _laidOutRewardHolders[screenId] = order = new List<ulong>();
+        bool fresh = UpdateRewardHolderOrder(screen, holders, order);
+        IReadOnlyList<GridSlot> slots = PortraitBetweenMath.RewardSlots(
+            order.Count, RewardCardWidth * layout.CardScale, RewardCardHeight * layout.CardScale, layout.GapX, layout.GapY);
+        PortraitCardGrid.Place(screen, holders, order, slots, rowScale, fresh, Tween.TransitionType.Quart);
+    }
+
+    public void OnFramePreDraw(Window root)
+    {
+        Vector2 canvas = root.GetVisibleRect().Size;
+        foreach (ulong id in _proceedButtons)
+            if (GodotObject.InstanceFromId(id) is Control button && GodotObject.IsInstanceValid(button) && button.IsVisibleInTree())
+                UpdateProceedButtonPortrait(button, canvas);
+        if (_cardRewards.Count == 0) return;
+        float height = canvas.Y;
+        foreach (ulong id in _cardRewards)
+            if (GodotObject.InstanceFromId(id) is Control screen && screen.IsVisibleInTree())
+                PlaceRewardFooter(screen, height);
+    }
+
+    private void TrackCardReward(Control screen)
+    {
+        ulong id = screen.GetInstanceId();
+        if (!_cardRewards.Add(id)) return;
+        if (screen.GetNodeOrNull<Control>("UI/RewardAlternatives") is { } footer)
+            Capture(footer, captureVisible: false);
+        screen.TreeExiting += () => _cardRewards.Remove(id);
+    }
+
+    private void PlaceRewardFooter(Control screen, float canvasHeight)
+    {
+        if (screen.GetNodeOrNull<Control>("UI/RewardAlternatives") is not { } footer) return;
+        Capture(footer, captureVisible: false);
+        float height = PortraitBands.MinTarget;
+        float top = PortraitBetweenMath.RewardAlternativesTop(canvasHeight, SafeCanvasBottom(screen, canvasHeight), height)
+            - canvasHeight / 2f;
+        if (!Mathf.IsEqualApprox(footer.OffsetTop, top)) footer.OffsetTop = top;
+        if (!Mathf.IsEqualApprox(footer.OffsetBottom, top + height)) footer.OffsetBottom = top + height;
+    }
+
+    internal static float SafeCanvasBottom(Control control, float canvasHeight)
+    {
+        if (control.GetWindow() is not { } window) return canvasHeight;
+        Rect2 display = DisplayServer.GetDisplaySafeArea();
+        Rect2 safe = control.GetViewportRect().Intersection(window.GetFinalTransform().AffineInverse() * display);
+        return safe.HasArea() ? safe.End.Y : canvasHeight;
+    }
+
+    private static bool UpdateRewardHolderOrder(Control screen, List<Control> holders, List<ulong> order)
+    {
         order.RemoveAll(id => !holders.Any(h => h.GetInstanceId() == id));
         bool fresh = false;
         foreach (Control holder in holders
@@ -675,52 +907,28 @@ internal sealed class PortraitBetweenLayout
             order.Add(holder.GetInstanceId());
             fresh = true;
         }
-        IReadOnlyList<GridSlot> slots = PortraitBetweenMath.RewardSlots(
-            order.Count, RewardCardWidth * cardScale, RewardCardHeight * cardScale, gapX, gapY);
-        Vector2 SlotOf(Control holder)
-        {
-            GridSlot slot = slots[order.IndexOf(holder.GetInstanceId())];
-            return new Vector2(slot.CenterX / rowScale, slot.CenterY / rowScale);
-        }
-
-        if (fresh)
-        {
-            // New cards: replace the game's slide to its single row with a slide to the portrait grid, keeping its fade in.
-            FieldInfo? tweenField = type.GetField("_cardTween", BindingFlags.Instance | BindingFlags.NonPublic);
-            if (tweenField?.GetValue(screen) is Tween { } old && old.IsValid()) old.Kill();
-            Tween tween = screen.CreateTween().SetParallel(true);
-            foreach (Control holder in holders)
-            {
-                tween.TweenProperty(holder, "position", SlotOf(holder), 0.5).SetEase(Tween.EaseType.Out).SetTrans(Tween.TransitionType.Expo);
-                tween.TweenProperty(holder, "modulate", Colors.White, 1.0).SetEase(Tween.EaseType.Out).SetTrans(Tween.TransitionType.Quart);
-            }
-            tweenField?.SetValue(screen, tween);
-            return;
-        }
-
-        if (type.GetField("_cardTween", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(screen) is Tween { } running &&
-            running.IsValid() && running.IsRunning())
-            return;
-        foreach (Control holder in holders)
-        {
-            Vector2 position = SlotOf(holder);
-            if (holder.Position != position) holder.Position = position;
-        }
+        return fresh;
     }
 
-    private static void RestoreCardRewardLandscape(Control screen)
+    private static void RestoreCardRewardLandscape(Control screen, List<ulong> order)
     {
         if (screen.GetNodeOrNull<Control>("UI/CardRow") is not { } row) return;
         List<Control> holders = row.GetChildren().OfType<Control>().Where(h => !h.IsQueuedForDeletion()).ToList();
-        for (int i = 0; i < holders.Count; i++)
-            holders[i].Position = new Vector2(-(holders.Count - 1) * CardRowSpacing / 2f + CardRowSpacing * i, 0f);
+        UpdateRewardHolderOrder(screen, holders, order);
+        var tween = screen.GetType().GetField("_cardTween", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(screen) as Tween;
+        bool moving = tween != null && tween.IsValid() && tween.IsRunning();
+        if (moving) tween!.Kill();
+        foreach (Control holder in holders)
+        {
+            int slot = order.IndexOf(holder.GetInstanceId());
+            holder.Position = new Vector2((slot - (holders.Count - 1) / 2f) * CardRowSpacing, 0f);
+            if (moving) holder.Modulate = Colors.White;
+        }
     }
 
-    // ---- The shared banner -----------------------------------------------------------------------------------------------
-
-    /// <summary>How far the shared banner rises in portrait: its top comes to just under the top bar and relic strip.</summary>
-    internal static float BannerLift(Vector2 canvas, float capHeight) =>
-        Math.Max(0f, canvas.Y / 2f - BannerTopOffset - (capHeight + PortraitBands.RunContentTop + BannerContentGap));
+    /// <summary>How far the shared banner rises in portrait: its top comes to just under the top bar and active relic strip.</summary>
+    internal static float BannerLift(Vector2 canvas, float capHeight, float relicBandHeight = PortraitBands.RelicBandHeight) =>
+        Math.Max(0f, canvas.Y / 2f - BannerTopOffset - (capHeight + PortraitBands.RunContentTopForRelics(relicBandHeight) + BannerContentGap));
 
     /// <summary>
     /// Moves a screen's banner (NCommonBanner) up by <paramref name="lift"/>. The banner keeps where it shows and where it slides
@@ -730,7 +938,7 @@ internal sealed class PortraitBetweenLayout
     internal static void LiftBanner(Control? banner, Vector2 canvas, float lift, HashSet<ulong> lifted)
     {
         // Before its _Ready the banner has not measured where it stands (its image offset), and moving it then would be
-        // measured as the game's own place (the choose a card banner ended off the screen).
+        // measured as the game's own place, and the banner would end off the screen.
         if (banner == null || !GodotObject.IsInstanceValid(banner) || !banner.IsNodeReady()) return;
         Type type = banner.GetType();
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -753,30 +961,28 @@ internal sealed class PortraitBetweenLayout
     internal static void RestoreBanners(HashSet<ulong> lifted)
     {
         foreach (ulong id in lifted)
-            if (GodotObject.InstanceFromId(id) is Control banner && GodotObject.IsInstanceValid(banner) && banner.HasMethod("OnWindowChange"))
+            if (GodotObject.InstanceFromId(id) is Control banner && GodotObject.IsInstanceValid(banner) &&
+                banner.IsInsideTree() && !banner.IsQueuedForDeletion() && banner.HasMethod("OnWindowChange"))
                 banner.Call("OnWindowChange");
         lifted.Clear();
     }
 
-    // ---- Card grids: deck, piles, card selection --------------------------------------------------------------------------
-
-    private void LayoutCardGridPortrait(Control grid, float capHeight, float canvasHeight, float canvasWidth)
+    private void LayoutCardGridPortrait(Control grid, float capHeight, float canvasHeight, float canvasWidth, float relicBandHeight)
     {
         if (grid.GetType().FullName != CardGridTypeName) return;
-        float top = capHeight + PortraitBands.TopBarHeight + 8f;
         PortraitControlSnapshot snap = Capture(grid, captureVisible: false);
-        float parentTop = grid.GetParent() is Control parent ? parent.GlobalPosition.Y : 0f;
-        float localTop = Math.Max(top - parentTop, snap.InitialOffsetTop);
+        var (localTop, bottom, scale) = GridBounds(grid, capHeight, canvasHeight, canvasWidth, relicBandHeight, snap);
         grid.AnchorLeft = 0f;
         grid.AnchorTop = 0f;
         grid.AnchorRight = 0f;
         grid.AnchorBottom = 0f;
         grid.PivotOffset = Vector2.Zero;
-        grid.Scale = new Vector2(GridScale, GridScale);
+        grid.Scale = new Vector2(scale, scale);
         grid.OffsetLeft = 0f;
         grid.OffsetTop = localTop;
-        grid.OffsetRight = canvasWidth / GridScale;
-        grid.OffsetBottom = localTop + (canvasHeight - parentTop - localTop) / GridScale;
+        grid.OffsetRight = canvasWidth / scale;
+        grid.OffsetBottom = bottom;
+        grid.ClipContents = true;
 
         // The deck view instances the grid with editable children, so the unique name does not resolve from the grid there.
         if (GridScroll(grid) is { } scroll)
@@ -784,8 +990,12 @@ internal sealed class PortraitBetweenLayout
             Capture(scroll, captureVisible: false);
             scroll.OffsetLeft = GridScrollInsetLeft;
             scroll.OffsetRight = -GridScrollInsetRight;
-            if (scroll.GetNodeOrNull<Control>("SortingOptions") is { } sorting)
-                LayoutSortRowPortrait(sorting, canvasWidth / GridScale - GridScrollInsetLeft - GridScrollInsetRight);
+            if (grid.GetParent() is Control deck && deck.GetType().FullName == LandscapeBetweenLayout.DeckViewTypeName &&
+                scroll.GetNodeOrNull<Control>("SortingOptions") is { } sorting)
+            {
+                Capture(sorting, captureVisible: true);
+                PortraitDeckSort.Layout(deck, grid, sorting, localTop - PortraitDeckSort.BandHeight, canvasWidth);
+            }
         }
         if (grid.GetNodeOrNull<Control>("Scrollbar") is { } scrollbar)
         {
@@ -793,63 +1003,50 @@ internal sealed class PortraitBetweenLayout
             scrollbar.OffsetLeft = GridScrollbarLeft;
             scrollbar.OffsetRight = GridScrollbarRight;
         }
+        if (grid.GetParent() is Control pileScreen && pileScreen.GetType().FullName == CardPileScreenTypeName)
+            WirePileInspect(pileScreen, grid);
+        LayoutGridHostFooterPortrait(grid, canvasWidth, canvasHeight);
     }
 
-    /// <summary>
-    /// The deck's four sort buttons (Obtained, Card Type, Cost, A - Z) are 250 x 42 units with 22 unit text, 50 apart: at the
-    /// grid's portrait scale they would be 1150 units wide, so the game's row was shrunk to 0.66 (11.6 points tall). In portrait
-    /// the row is the scroll area's width and 75 units tall (47 points at 1.8, its text 13.8 points), each button as wide as its
-    /// own text and arrow need and the spare width shared out; if the texts do not fit, their font is made smaller to fit.
-    /// </summary>
-    private void LayoutSortRowPortrait(Control sorting, float width)
+    private static (float Top, float Bottom, float Scale) GridBounds(Control grid, float capHeight, float canvasHeight,
+        float canvasWidth, float relicBandHeight, PortraitControlSnapshot snapshot)
     {
-        Capture(sorting, captureVisible: false);
-        sorting.Scale = Vector2.One;
-        sorting.PivotOffset = Vector2.Zero;
-        sorting.OffsetLeft = 0f;
-        sorting.OffsetRight = 0f;
-        sorting.OffsetTop = SortRowTop;
-        sorting.OffsetBottom = SortRowTop + SortRowHeight;
-        if (sorting.GetNodeOrNull<Control>("HBoxContainer") is not { } row) return;
-        Capture(row, captureVisible: false);
-        row.OffsetTop = -SortRowHeight / 2f;
-        row.OffsetBottom = SortRowHeight / 2f;
-        row.AddThemeConstantOverride("separation", (int)SortRowGap);
-
-        List<Control> buttons = row.GetChildren().OfType<Control>().Where(b => b.Visible).ToList();
-        if (buttons.Count == 0) return;
-        // A button is its text, 12 units, a 36 unit arrow and 8 units of inset (deck_view_sort_button.tscn), plus some padding.
-        float Need(Control button, int font)
-        {
-            if (button.GetNodeOrNull<Label>("%Label") is not { } label) return 120f;
-            Font? face = label.GetThemeFont("font");
-            float text = face?.GetStringSize(label.Text, HorizontalAlignment.Left, -1, font).X ?? label.Text.Length * font * 0.55f;
-            return text + 12f + 36f + 8f + SortButtonPad;
-        }
-        float room = width - SortRowGap * (buttons.Count - 1);
-        int gameFont = buttons[0].GetNodeOrNull<Label>("%Label") is { } first ? first.GetThemeFontSize("font_size") : 22;
-        if (_labelFontSizes.TryGetValue(buttons[0].GetNodeOrNull<Label>("%Label")?.GetInstanceId() ?? 0, out (bool Had, int Size) kept))
-            gameFont = kept.Size;
-        int fontSize = gameFont;
-        while (fontSize > 14 && buttons.Sum(b => Need(b, fontSize)) > room) fontSize--;
-        float spare = Math.Max(0f, room - buttons.Sum(b => Need(b, fontSize))) / buttons.Count;
-        foreach (Control button in buttons)
-        {
-            Capture(button, captureVisible: false);
-            button.CustomMinimumSize = new Vector2(MathF.Floor(Need(button, fontSize) + spare), SortRowHeight);
-            if (button.GetNodeOrNull<Label>("%Label") is { } label && fontSize != gameFont) SetLabelFontSize(label, fontSize);
-        }
-        GD.Print($"Portrait between layout: deck sort row {buttons.Count} buttons in {width:F0} units, text {fontSize}.");
+        float parentTop = grid.GetParent() is Control parent ? parent.GlobalPosition.Y : 0f;
+        float top = Math.Max(capHeight + PortraitBands.RunContentTopForRelics(relicBandHeight) + 8f - parentTop, snapshot.InitialOffsetTop);
+        float inset = Math.Max(0f, canvasHeight - SafeCanvasBottom(grid, canvasHeight));
+        float footer = Math.Max(GridFooterHeight, inset + 272f);
+        if (grid.GetParent()?.GetType().FullName == LandscapeBetweenLayout.DeckViewTypeName)
+            top += PortraitDeckSort.BandHeight;
+        // Three 240-unit cards, two 40-unit gaps and space for the scrollbar.
+        float scale = canvasWidth / 900f;
+        return (top, top + (canvasHeight - footer - parentTop - top) / scale, scale);
     }
 
     private static Control? GridScroll(Control grid) =>
         grid.GetNodeOrNull<Control>("%ScrollContainer") ?? grid.GetNodeOrNull<Control>("ScrollContainer");
 
-    private static void KeepGridColumnsPortrait(Control grid)
+    private void KeepGridColumnsPortrait(Control grid, float capHeight, float canvasHeight, float canvasWidth, float relicBandHeight)
     {
+        if (GridScroll(grid) is not { } scroll) return;
+        // A hovered holder is set straight to its hover scale and tweens back down when it loses the hover, so capping it from
+        // above leaves the tween alone.
+        foreach (Node child in scroll.GetChildren())
+        {
+            if (child is not Control holder || holder.GetType().Name != "NGridCardHolder") continue;
+            if (holder.Scale.X > GridHoverScale) holder.Scale = new Vector2(GridHoverScale, GridHoverScale);
+            SizeGridCardTitle(holder);
+        }
+
+        if (!_snapshots.TryGetValue(grid.GetInstanceId(), out PortraitControlSnapshot? snap)) return;
+        var (top, bottom, scale) = GridBounds(grid, capHeight, canvasHeight, canvasWidth, relicBandHeight, snap);
+        if (Math.Abs(grid.OffsetTop - top) > 1f || Math.Abs(grid.OffsetBottom - bottom) > 1f ||
+            Math.Abs(grid.Scale.X - scale) > 0.001f)
+            LayoutCardGridPortrait(grid, capHeight, canvasHeight, canvasWidth, relicBandHeight);
+        else
+            LayoutGridHostFooterPortrait(grid, canvasWidth, canvasHeight);
+
         // The grid sizes its scroll container itself after laying out cards, which can put back the old width. Columns follow
         // that width, so hold the portrait width and ask the grid to lay out again when it drifts.
-        if (GridScroll(grid) is not { } scroll) return;
         float target = grid.Size.X - GridScrollInsetLeft - GridScrollInsetRight;
         if (Math.Abs(scroll.Size.X - target) < 1f) return;
         scroll.OffsetLeft = GridScrollInsetLeft;
@@ -858,12 +1055,183 @@ internal sealed class PortraitBetweenLayout
         grid.GetType().GetField("_needsReinit", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(grid, true);
     }
 
-    // ---- Ancient events (Neow) -----------------------------------------------------------------------------------------
+    private void SizeGridCardTitle(Control holder)
+    {
+        if (holder.Get("CardNode").AsGodotObject() is not Control card ||
+            card.GetNodeOrNull<Label>("%TitleLabel") is not { } title) return;
+        ulong id = title.GetInstanceId();
+        if (_gridTitles.ContainsKey(id)) return;
+        const int maxFont = 33;
+        int original = title.Get("MaxFontSize").AsInt32();
+        if (original <= 0 || original >= maxFont) return;
+        // A card can return to the game's pool and next appear in the hand or the inspector.
+        Callable leaving = Callable.From(() => RestoreGridCardTitle(id));
+        _gridTitles[id] = (title, original, leaving);
+        title.Connect(Node.SignalName.TreeExiting, leaving);
+        title.Set("MaxFontSize", maxFont);
+        title.Call("AdjustFontSize");
+    }
+
+    private void RestoreGridCardTitle(ulong id)
+    {
+        if (!_gridTitles.Remove(id, out var saved) || !GodotObject.IsInstanceValid(saved.Title)) return;
+        if (saved.Title.IsConnected(Node.SignalName.TreeExiting, saved.Leaving))
+            saved.Title.Disconnect(Node.SignalName.TreeExiting, saved.Leaving);
+        saved.Title.Set("MaxFontSize", saved.MaxFont);
+        saved.Title.Call("AdjustFontSize");
+    }
+
+    private void WirePileInspect(Control pileScreen, Control grid)
+    {
+        ulong gridId = grid.GetInstanceId();
+        if (_pileInspectHandlers.ContainsKey(gridId)) return;
+        ulong screenId = pileScreen.GetInstanceId();
+        Callable onPressed = Callable.From((Control holder) => OnPileCardPressed(screenId, gridId, holder));
+        if (grid.Connect("HolderPressed", onPressed) != Error.Ok) return;
+        _pileInspectHandlers[gridId] = onPressed;
+        grid.Connect(Node.SignalName.TreeExiting, Callable.From(() => UnwirePileInspect(gridId)), (uint)GodotObject.ConnectFlags.OneShot);
+    }
+
+    private void UnwirePileInspect(ulong gridId)
+    {
+        if (!_pileInspectHandlers.Remove(gridId, out Callable onPressed)) return;
+        if (GodotObject.InstanceFromId(gridId) is Control grid && GodotObject.IsInstanceValid(grid) &&
+            grid.IsConnected("HolderPressed", onPressed))
+            grid.Disconnect("HolderPressed", onPressed);
+    }
+
+    private static void OnPileCardPressed(ulong screenId, ulong gridId, Control holder)
+    {
+        if (!SafeAreaCanvas.IsPortrait) return;
+        if (GodotObject.InstanceFromId(screenId) is not Control pileScreen || !GodotObject.IsInstanceValid(pileScreen) || !pileScreen.IsVisibleInTree()) return;
+        if (GodotObject.InstanceFromId(gridId) is not Control grid || !GodotObject.IsInstanceValid(grid)) return;
+        if (!GodotObject.IsInstanceValid(holder)) return;
+        const BindingFlags instAll = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        const BindingFlags statAll = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        object? cardModel = holder.GetType().GetProperty("CardModel", instAll)?.GetValue(holder);
+        if (cardModel == null) return;
+        Type? cardModelType = typeof(NGame).Assembly.GetType("MegaCrit.Sts2.Core.Models.CardModel");
+        object? game = typeof(NGame).GetProperty("Instance", statAll)?.GetValue(null);
+        MethodInfo? getInspect = typeof(NGame).GetMethod("GetInspectCardScreen", instAll, Type.EmptyTypes);
+        if (cardModelType == null || game == null || getInspect?.Invoke(game, null) is not Control inspect || !GodotObject.IsInstanceValid(inspect))
+            return;
+        MethodInfo? open = inspect.GetType().GetMethod("Open", instAll);
+        if (open == null) return;
+
+        IList cards = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(cardModelType))!;
+        IEnumerable? displayed = grid.GetType().GetProperty("CurrentlyDisplayedCards", instAll)?.GetValue(grid) as IEnumerable
+            ?? grid.GetType().GetProperty("SortedCards", instAll)?.GetValue(grid) as IEnumerable;
+        int index = -1;
+        if (displayed != null)
+        {
+            foreach (object? card in displayed)
+            {
+                if (card == null) continue;
+                if (index < 0 && ReferenceEquals(card, cardModel)) index = cards.Count;
+                cards.Add(card);
+            }
+        }
+        if (index < 0)
+        {
+            index = cards.Count;
+            cards.Add(cardModel);
+        }
+
+        Control? backButton = pileScreen.GetNodeOrNull<Control>("BackButton");
+        if (backButton != null && GodotObject.IsInstanceValid(backButton) && backButton.HasMethod("Disable"))
+            backButton.Call("Disable");
+        open.Invoke(inspect, [cards, index, false]);
+
+        ulong inspectId = inspect.GetInstanceId();
+        ulong backId = backButton?.GetInstanceId() ?? 0;
+        Callable onVisChanged = default;
+        onVisChanged = Callable.From(() =>
+        {
+            if (GodotObject.InstanceFromId(inspectId) is not Control insp || !GodotObject.IsInstanceValid(insp)) return;
+            if (insp.Visible) return;
+            if (insp.IsConnected(CanvasItem.SignalName.VisibilityChanged, onVisChanged))
+                insp.Disconnect(CanvasItem.SignalName.VisibilityChanged, onVisChanged);
+            if (backId != 0 && GodotObject.InstanceFromId(backId) is Control btn && GodotObject.IsInstanceValid(btn) &&
+                btn.IsInsideTree() && btn.HasMethod("Enable"))
+                btn.Call("Enable");
+        });
+        inspect.Connect(CanvasItem.SignalName.VisibilityChanged, onVisChanged);
+    }
+
+    private void LayoutGridHostFooterPortrait(Control grid, float canvasWidth, float canvasHeight)
+    {
+        if (grid.GetParent() is not Control host || !GodotObject.IsInstanceValid(host)) return;
+        if (host.GetNodeOrNull<RichTextLabel>("%BottomLabel") is not { } label || !label.IsVisibleInTree()) return;
+        Control bottomText = host.GetNodeOrNull<Control>("BottomText")
+            ?? host.GetNodeOrNull<Control>("%BottomText")
+            ?? (label.GetParent()?.GetParent() is Control box && !ReferenceEquals(box, host) ? box : label);
+
+        Capture(label, captureVisible: false);
+        ulong labelId = label.GetInstanceId();
+        if (!_labelMaxFontSizes.ContainsKey(labelId) && label.Get("MaxFontSize").VariantType == Variant.Type.Int)
+        {
+            _labelMaxFontSizes[labelId] = label.Get("MaxFontSize").AsInt32();
+            label.Set("MaxFontSize", GridBottomFontSize);
+        }
+        if (!_labelMinFontSizes.ContainsKey(labelId) && label.Get("MinFontSize").VariantType == Variant.Type.Int)
+        {
+            _labelMinFontSizes[labelId] = label.Get("MinFontSize").AsInt32();
+            label.Set("MinFontSize", GridBottomFontSize);
+        }
+        SetRichFontSize(label, GridBottomFontSize);
+
+        bool hasViewUpgrades = host.GetNodeOrNull<Control>("ViewUpgrades") is { } vu && vu.IsVisibleInTree();
+        bool hasPeek = (host.GetNodeOrNull<Control>("%PeekButton") ?? host.GetNodeOrNull<Control>("PeekButton")) is { } peek && peek.IsVisibleInTree();
+        bool hasLeftButton = (host.GetNodeOrNull<Control>("BackButton") ?? host.GetNodeOrNull<Control>("%Close") ?? host.GetNodeOrNull<Control>("Close")) is { } lb && lb.IsVisibleInTree();
+        bool hasRightButton = (host.GetNodeOrNull<Control>("%Confirm") ?? host.GetNodeOrNull<Control>("Confirm") ?? host.GetNodeOrNull<Control>("ConfirmButton")) is { } rb && rb.IsVisibleInTree();
+
+        float safeBottom = SafeCanvasBottom(host, canvasHeight);
+        PortraitGridFooterLayout footer = PortraitBetweenMath.ComputePortraitGridFooter(
+            canvasWidth, canvasHeight, safeBottom, hasViewUpgrades, hasPeek, hasLeftButton, hasRightButton, PortraitBands.MinTarget);
+
+        Capture(bottomText, captureVisible: false);
+        float maxWidth = Math.Max(320f, footer.BottomTextRight - footer.BottomTextLeft);
+        string parsed = label.GetParsedText();
+        Font? face = label.GetThemeFont("normal_font");
+        float textW = face != null
+            ? face.GetStringSize(parsed, HorizontalAlignment.Left, -1, GridBottomFontSize).X
+            : parsed.Length * GridBottomFontSize * 0.55f;
+        float boxNeedW = textW + 40f;
+
+        if (!_richWrapModes.ContainsKey(labelId)) _richWrapModes[labelId] = label.AutowrapMode;
+        bool wrap = boxNeedW > maxWidth;
+        TextServer.AutowrapMode desiredWrap = wrap ? TextServer.AutowrapMode.WordSmart : TextServer.AutowrapMode.Off;
+        if (label.AutowrapMode != desiredWrap) label.AutowrapMode = desiredWrap;
+        Vector2 desiredMin = wrap ? new Vector2(maxWidth - 36f, 0f) : Vector2.Zero;
+        if (label.CustomMinimumSize != desiredMin) label.CustomMinimumSize = desiredMin;
+
+        float boxW = Math.Min(boxNeedW, maxWidth);
+        float centreX = canvasWidth * 0.5f;
+        if (centreX - boxW * 0.5f < footer.BottomTextLeft) centreX = footer.BottomTextLeft + boxW * 0.5f;
+        if (centreX + boxW * 0.5f > footer.BottomTextRight) centreX = footer.BottomTextRight - boxW * 0.5f;
+        float dx = centreX - canvasWidth * 0.5f;
+        float halfSpan = wrap ? maxWidth * 0.5f : 62f;
+        float minH = Math.Max(40f, bottomText.GetCombinedMinimumSize().Y);
+        float offsetLeft = dx - halfSpan;
+        float offsetRight = dx + halfSpan;
+        float offsetBottom = -footer.BottomTextBottomMargin;
+        float offsetTop = offsetBottom - minH;
+        if (Math.Abs(bottomText.OffsetLeft - offsetLeft) > 0.5f ||
+            Math.Abs(bottomText.OffsetRight - offsetRight) > 0.5f ||
+            Math.Abs(bottomText.OffsetTop - offsetTop) > 0.5f ||
+            Math.Abs(bottomText.OffsetBottom - offsetBottom) > 0.5f)
+        {
+            bottomText.OffsetLeft = offsetLeft;
+            bottomText.OffsetRight = offsetRight;
+            bottomText.OffsetTop = offsetTop;
+            bottomText.OffsetBottom = offsetBottom;
+        }
+    }
 
     private void LayoutAncientPortrait(Control layout, float canvasWidth)
     {
         // The dialogue's "Continue" hint is placed 268 to 663 units right of the centre, for a desktop-wide screen; on the
-        // narrow canvas its text ran past the right edge. Keep its right end inside the screen.
+        // narrow canvas its text would run past the right edge. Keep its right end inside the screen.
         if (layout.GetNodeOrNull<Control>("%FakeNextButtonContainer/FakeNextButton") is { } next)
         {
             PortraitControlSnapshot nextSnap = Capture(next, captureVisible: false);
@@ -874,36 +1242,78 @@ internal sealed class PortraitBetweenLayout
 
         // Lift the dialogue and options above the ancient's name plate in the bottom-left corner. Once only, and by moving
         // the box as it is: the game changes this box's height itself (short while the dialogue runs, so it ends above the
-        // "Continue" hint, and full again for the options), so writing a height kept from an earlier moment here cut the
-        // third option off when a later layout pass came after the options were shown.
+        // "Continue" hint, and full again for the options), so writing a height kept from an earlier moment here would cut
+        // the third option off when a later layout pass comes after the options are shown.
         if (layout.GetNodeOrNull<Control>("%ContentContainer") is not { } content) return;
         if (_liftedAncientContents.Add(content.GetInstanceId()))
             content.Position -= new Vector2(0f, AncientContentLift);
     }
 
     /// <summary>
-    /// When the last dialogue line shows, the game slides the column so the options end at the bottom of its clipped box,
-    /// measuring the options as they are at that moment; rows that grew after (portrait's 44 point rows, laid out a frame
-    /// later) ran past the box and the last option was cut off. Once the slide has ended, the column is held
-    /// with its end at the box's bottom. Earlier lines are left as the game places them (the lines to come wait below).
+    /// When the last dialogue line shows, the game slides the column so the options end at the bottom of its clipped box.
+    /// Taller option rows or the safe area's bottom inset move that end point. While the slide runs and its target is off by
+    /// more than a unit, the game's tween is killed and an expo ease-out to the new target runs over the slide's remaining
+    /// time (at least 0.25 s), with EnableAncientOptionFocus rescheduled at the slide's original 0.8 s mark. After the slide
+    /// the column is kept from sitting below the target.
     /// </summary>
-    private void KeepAncientOptionsInside(Control layout)
+    private void KeepAncientOptionsInside(Control layout, float canvasHeight)
     {
         Type type = layout.GetType();
         object? lastLine = type.GetProperty("IsDialogueOnLastLine", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(layout);
-        // No slide yet: the game has not set the screen up, and puts the column below the box when it does.
-        if (type.GetField("_contentTween", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(layout) is not Tween tween) return;
-        bool sliding = tween.IsValid() && tween.IsRunning();
+        FieldInfo? tweenField = type.GetField("_contentTween", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (tweenField?.GetValue(layout) is not Tween tween) return;
         Control? box = layout.GetNodeOrNull<Control>("%ContentContainer");
         Control? content = box?.GetNodeOrNull<Control>("Content");
-        if (lastLine is not true || sliding || box == null || content == null) return;
-        float overflow = content.Position.Y + content.Size.Y - box.Size.Y;
-        if (overflow <= 0.5f) return;
-        content.Position -= new Vector2(0f, overflow);
-        GD.Print($"Portrait ancient: options lifted {overflow:F0} into the box.");
+        if (lastLine is not true || box == null || content == null) return;
+
+        float contentHeight = Math.Max(content.Size.Y, content.GetCombinedMinimumSize().Y);
+        if (contentHeight <= 1f || box.Size.Y <= 1f) return;
+        float safeBottom = SafeCanvasBottom(layout, canvasHeight);
+        float desiredY = LandscapeLayoutMath.ComputeAncientContentTargetY(box.Size.Y, box.GlobalPosition.Y, contentHeight, safeBottom, margin: 16f);
+
+        ulong layoutId = layout.GetInstanceId();
+        bool sliding = tween.IsValid() && tween.IsRunning();
+        if (sliding)
+        {
+            ulong tweenId = tween.GetInstanceId();
+            ulong now = Time.GetTicksMsec();
+            bool alreadyTargeted = _ancientTweens.TryGetValue(layoutId, out (ulong TweenId, float TargetY, ulong StartTicks) tracked) &&
+                tracked.TweenId == tweenId;
+            if (!alreadyTargeted || MathF.Abs(tracked.TargetY - desiredY) > 1f)
+            {
+                ulong startTicks = alreadyTargeted ? tracked.StartTicks : now;
+                double elapsed = Math.Max(0.0, (now - startTicks) / 1000.0);
+                double remaining = Math.Clamp(1.0 - elapsed, 0.25, 1.0);
+                double focusDelay = Math.Max(0.0, 0.8 - elapsed);
+
+                tween.Kill();
+                Tween retargeted = layout.CreateTween();
+                retargeted.TweenProperty(content, "position", new Vector2(content.Position.X, desiredY), remaining)
+                    .SetEase(Tween.EaseType.Out)
+                    .SetTrans(Tween.TransitionType.Expo);
+                retargeted.Parallel()
+                    .TweenCallback(Callable.From(() => EnableAncientOptionFocus(layout)))
+                    .SetDelay(focusDelay);
+                tweenField.SetValue(layout, retargeted);
+                _ancientTweens[layoutId] = (retargeted.GetInstanceId(), desiredY, startTicks);
+            }
+            return;
+        }
+
+        _ancientTweens.Remove(layoutId);
+        if (content.Position.Y > desiredY + 0.5f)
+            content.Position = new Vector2(content.Position.X, desiredY);
     }
 
-    // ---- Map tutorial tip ------------------------------------------------------------------------------------------------
+    private static void EnableAncientOptionFocus(Control layout)
+    {
+        if (!GodotObject.IsInstanceValid(layout) || !layout.IsInsideTree()) return;
+        if (layout.GetNodeOrNull<Control>("%OptionsContainer") is { } options)
+        {
+            foreach (Control child in options.GetChildren().OfType<Control>())
+                child.FocusMode = Control.FocusModeEnum.All;
+        }
+    }
 
     private static void KeepMapFtueOnScreen(Control ftue, Vector2 canvas)
     {
@@ -918,8 +1328,6 @@ internal sealed class PortraitBetweenLayout
         else if (rect.Position.X < 16f) panel.Position += new Vector2(16f - rect.Position.X, 0f);
     }
 
-    // ---- Shop inventory ------------------------------------------------------------------------------------------------
-
     // The shop in rows. In the panel's own units a card slot is drawn at 0.65: 195 x 274 about its origin with its
     // price under it to 181 below the origin. A relic's icon reaches 52 above its origin and its price 69 below (a potion's
     // less); their touch boxes are the icon's size (the game sets them so), about 83 units, so six stand in a row of 1048 canvas
@@ -928,46 +1336,45 @@ internal sealed class PortraitBetweenLayout
     private const float ShopCardHalfHeight = 211f * 0.65f;
     private const float ShopCardPriceBottom = 278f * 0.65f;
     private const float ShopCardGapX = 12f;
-    private const float ShopRowGap = 16f;
-    private const float ShopSmallItemTop = 56f;
-    private const float ShopSmallRowHeight = ShopSmallItemTop + 69f + ShopRowGap;
+    private const float ShopRowGap = 12f;
+    private const float ShopSmallItemTop = 52f;
+    private const float ShopSmallRowHeight = ShopSmallItemTop + 64f + 10f;
     private const float ShopRemovalLift = 10f;
     private const float ShopSideMargin = 16f;
-    private const float ShopBottomMargin = 110f;
     // The game slides the closed panel to y -1000, which leaves the bottom of the taller portrait panel on the screen.
     private const float ShopClosedY = -1000f;
     private const float ShopHiddenY = -3000f;
     private const float ShopDialogueLeftReach = 182f;
     private const float ShopDialogueRightReach = 98f;
 
-    private readonly Dictionary<ulong, (bool Rows, Vector2 Canvas)> _shopModes = new();
+    private readonly Dictionary<ulong, (bool Rows, Vector2 Canvas, float RelicBandHeight)> _shopModes = new();
+    private readonly Dictionary<ulong, Control.MouseFilterEnum> _shopGroupFilters = new();
 
     /// <summary>
-    /// The shop in portrait, laid out again whenever it changes mode or the canvas changes size. A blitz shop keeps the game's
-    /// panel scaled to the width (its slots are placed for a wide screen); the standard one stands in rows: three character
-    /// cards; two more and card removal; the relics and potions in one row of six; and the two colorless cards in the middle of
-    /// the last row, where the back button keeps the bottom left corner. The panel is drawn as large as the width and the
-    /// height allow (about 1.63 on an iPhone 11 Pro: cards 110 points wide, twice the size they had). While the shop is closed
-    /// the panel waits far enough up to be out of sight.
+    /// The shop in portrait, laid out again whenever it changes mode, relic strip height, or canvas size. A blitz shop
+    /// keeps the game's panel scaled to the width; the standard one stands in four rows that fill the screen down to the
+    /// Home indicator, on a merchant rug stretched to the bottom edge, while hiding the desktop pointing arm so it never covers
+    /// cards or prices.
     /// </summary>
-    private void UpdateShopPortrait(Control inventory, float capHeight, Vector2 canvas)
+    private void UpdateShopPortrait(Control inventory, float capHeight, Vector2 canvas, float relicBandHeight)
     {
         if (inventory.GetNodeOrNull<Control>("%SlotsContainer") is not { } slots) return;
+        HideMerchantHandPortrait(inventory);
         bool blitz = slots.GetNodeOrNull<Control>("BlitzSlots") is { Visible: true };
         ulong id = inventory.GetInstanceId();
-        bool known = _shopModes.TryGetValue(id, out (bool Rows, Vector2 Canvas) mode);
-        if (!known || mode.Rows == blitz || mode.Canvas != canvas)
+        bool known = _shopModes.TryGetValue(id, out (bool Rows, Vector2 Canvas, float RelicBandHeight) mode);
+        if (!known || mode.Rows == blitz || mode.Canvas != canvas || Math.Abs(mode.RelicBandHeight - relicBandHeight) > 0.5f)
         {
             if (blitz)
             {
                 RestoreShopItems(slots);
-                LayoutMerchantInventoryPortrait(inventory, capHeight, canvas.X);
+                LayoutMerchantInventoryPortrait(inventory, capHeight, canvas.X, relicBandHeight);
             }
             else
             {
-                LayoutShopRows(slots, capHeight, canvas);
+                LayoutShopRows(slots, capHeight, canvas, relicBandHeight);
             }
-            _shopModes[id] = (!blitz, canvas);
+            _shopModes[id] = (!blitz, canvas, relicBandHeight);
         }
 
         KeepClosedShopOutOfSight(inventory, slots);
@@ -979,6 +1386,14 @@ internal sealed class PortraitBetweenLayout
             float x = Math.Clamp(dialogue.Position.X, ShopDialogueLeftReach + ShopSideMargin, canvas.X - ShopDialogueRightReach - ShopSideMargin);
             if (Math.Abs(x - dialogue.Position.X) > 0.5f) dialogue.Position = new Vector2(x, dialogue.Position.Y);
         }
+    }
+
+    private void HideMerchantHandPortrait(Control inventory)
+    {
+        if (inventory.GetNodeOrNull<CanvasItem>("MerchantHandContainer") is not { } hand) return;
+        ulong id = hand.GetInstanceId();
+        _hiddenMerchantHands.TryAdd(id, hand.Visible);
+        if (hand.Visible) hand.Visible = false;
     }
 
     /// <summary>
@@ -998,7 +1413,7 @@ internal sealed class PortraitBetweenLayout
         slots.Position = new Vector2(slots.Position.X, ShopHiddenY);
     }
 
-    private void LayoutShopRows(Control slots, float capHeight, Vector2 canvas)
+    private void LayoutShopRows(Control slots, float capHeight, Vector2 canvas, float relicBandHeight)
     {
         PortraitControlSnapshot snap = Capture(slots, captureVisible: false);
         float width = snap.InitialOffsetRight - snap.InitialOffsetLeft;
@@ -1006,15 +1421,24 @@ internal sealed class PortraitBetweenLayout
         float top = ShopContentTop;
         float cardRow = ShopCardHalfHeight + ShopCardPriceBottom + ShopRowGap;
         float contentHeight = 2f * cardRow + ShopSmallRowHeight + ShopCardHalfHeight + ShopCardPriceBottom;
-        // Under the whole relic strip: it stays in view over the shop, and its second row (ten relics or more) covered the
-        // titles of the first row of cards.
-        float visualTop = capHeight + PortraitBands.RunContentTop + 8f;
-        float byWidth = (canvas.X - 2f * ShopSideMargin) / (3f * ShopCardWidth + 2f * ShopCardGapX);
-        float byHeight = (canvas.Y - ShopBottomMargin - visualTop) / contentHeight;
-        float scale = Math.Max(0.5f, Math.Min(byWidth, byHeight));
+        float visualTop = capHeight + PortraitBands.RunContentTopForRelics(relicBandHeight) + 8f;
+        float safeBottom = SafeCanvasBottom(slots, canvas.Y);
+        float rowWidth = 3f * ShopCardWidth + 2f * ShopCardGapX;
+        PortraitShopLayout shop = PortraitBetweenMath.ComputePortraitShopLayout(
+            canvas.X,
+            canvas.Y,
+            visualTop,
+            safeBottom,
+            ShopSideMargin,
+            rowWidth,
+            top,
+            contentHeight);
+        float scale = shop.Scale;
 
         slots.OffsetLeft = -cx;
         slots.OffsetRight = -cx + width;
+        // The panel is the rug's TextureRect, so a taller panel stretches the rug down to the bottom of the canvas.
+        slots.OffsetBottom = slots.OffsetTop + shop.RequiredRugHeight;
         slots.PivotOffset = new Vector2(cx, PortraitBetweenMath.PivotForVisualTop(ShopOpenY, top, visualTop, scale));
         slots.Scale = new Vector2(scale, scale);
 
@@ -1024,8 +1448,14 @@ internal sealed class PortraitBetweenLayout
         float smallY = top + 2f * cardRow + ShopSmallItemTop;
         float row3 = top + 2f * cardRow + ShopSmallRowHeight + ShopCardHalfHeight;
         var places = new List<(Control Item, Vector2 At)>();
-        List<Control> Items(string group) =>
-            slots.GetNodeOrNull<Control>(group)?.GetChildren().OfType<Control>().ToList() ?? new List<Control>();
+        List<Control> Items(string name)
+        {
+            if (slots.GetNodeOrNull<Control>(name) is not { } group) return [];
+            // Moving the children leaves the group's original input rectangle over other stock.
+            _shopGroupFilters.TryAdd(group.GetInstanceId(), group.MouseFilter);
+            group.MouseFilter = Control.MouseFilterEnum.Ignore;
+            return group.GetChildren().OfType<Control>().ToList();
+        }
         List<Control> character = Items("CharacterCards");
         for (int i = 0; i < character.Count; i++)
             places.Add((character[i], i < 3 ? new Vector2(cx + (i - 1) * pitch, row0) : new Vector2(cx + (i - 4) * pitch, row1)));
@@ -1051,18 +1481,26 @@ internal sealed class PortraitBetweenLayout
                 EnsureHitPad(hitbox, padWidth, PortraitBands.MinTarget);
         foreach (Node cost in slots.FindChildren("Cost", "HBoxContainer", recursive: true, owned: false))
             EnlargeShopPrice((Control)cost);
-        GD.Print($"Portrait between layout: shop in rows at {scale:F2} (width allows {byWidth:F2}, height {byHeight:F2}), {places.Count} items.");
+        GD.Print($"Portrait between layout: shop in rows at {scale:F2} (rugH={shop.RequiredRugHeight:F0} rowsBottom={shop.ContentVisualBottom:F0}), {places.Count} items.");
     }
 
     /// <summary>Puts the shop's items back where the scene has them (the blitz shop, and landscape through the snapshots).</summary>
     private void RestoreShopItems(Control slots)
     {
+        RestoreShopGroupFilters(slots);
         foreach (string group in new[] { "CharacterCards", "ColorlessCards", "Relics", "Potions" })
             foreach (Control item in slots.GetNodeOrNull<Control>(group)?.GetChildren().OfType<Control>() ?? Enumerable.Empty<Control>())
                 if (_snapshots.TryGetValue(item.GetInstanceId(), out PortraitControlSnapshot? snap)) snap.Restore(item);
         if (slots.GetNodeOrNull<Control>("MerchantCardRemoval") is { } removal &&
             _snapshots.TryGetValue(removal.GetInstanceId(), out PortraitControlSnapshot? removalSnap))
             removalSnap.Restore(removal);
+    }
+
+    private void RestoreShopGroupFilters(Control slots)
+    {
+        foreach (Node child in slots.GetChildren())
+            if (child is Control group && _shopGroupFilters.Remove(group.GetInstanceId(), out var filter))
+                group.MouseFilter = filter;
     }
 
     /// <summary>
@@ -1073,24 +1511,26 @@ internal sealed class PortraitBetweenLayout
     {
         _shopModes.Remove(inventory.GetInstanceId());
         if (inventory.GetNodeOrNull<Control>("%SlotsContainer") is not { } slots) return;
+        RestoreShopGroupFilters(slots);
         bool open = inventory.GetType().GetProperty("IsOpen")?.GetValue(inventory) is true;
         bool sliding = inventory.GetType().GetField("_inventoryTween", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(inventory) is Tween { } tween &&
                        tween.IsValid() && tween.IsRunning();
         if (!sliding) slots.Position = new Vector2(slots.Position.X, open ? ShopOpenY : ShopClosedY);
     }
 
-    private void LayoutMerchantInventoryPortrait(Control inventory, float capHeight, float canvasWidth)
+    private void LayoutMerchantInventoryPortrait(Control inventory, float capHeight, float canvasWidth, float relicBandHeight = PortraitBands.RelicBandHeight)
     {
         if (inventory.GetNodeOrNull<Control>("%SlotsContainer") is not { } slots) return;
         PortraitControlSnapshot snap = Capture(slots, captureVisible: false);
         float width = snap.InitialOffsetRight - snap.InitialOffsetLeft;
         float scale = PortraitBetweenMath.FitScale(ShopContentRight - ShopContentLeft, canvasWidth - 20f);
         float contentCentre = (ShopContentLeft + ShopContentRight) / 2f;
-        float visualTop = capHeight + PortraitBands.RunContentTop + 8f;
+        float visualTop = capHeight + PortraitBands.RunContentTopForRelics(relicBandHeight) + 8f;
         // The game slides the panel's y between -1000 and 80; only x follows the anchors, so centre the content with offsets
         // and lift it under the top bar with the pivot.
         slots.OffsetLeft = -contentCentre;
         slots.OffsetRight = -contentCentre + width;
+        slots.OffsetBottom = snap.InitialOffsetBottom;
         slots.PivotOffset = new Vector2(contentCentre, PortraitBetweenMath.PivotForVisualTop(ShopOpenY, ShopContentTop, visualTop, scale));
         slots.Scale = new Vector2(scale, scale);
 
@@ -1148,8 +1588,6 @@ internal sealed class PortraitBetweenLayout
 
     private int GameLabelFontSize(Control label) =>
         _labelFontSizes.TryGetValue(label.GetInstanceId(), out (bool Had, int Size) kept) ? kept.Size : label.GetThemeFontSize("font_size");
-
-    // ---- Events --------------------------------------------------------------------------------------------------------
 
     private void LayoutEventPortrait(Control layout, float capHeight, float canvasHeight, float canvasWidth)
     {
@@ -1223,6 +1661,7 @@ internal sealed class PortraitBetweenLayout
             frame.OffsetTop = -PortraitBands.MinTarget / 2f;
             frame.OffsetBottom = PortraitBands.MinTarget / 2f;
         }
+        GrowOptionFlashes(option, PortraitBands.MinTarget - snap.InitialCustomMinimumSize.Y);
         if (option.GetNodeOrNull<Control>("%Text") is { } label)
         {
             // The text sizes itself between its smallest and largest font when its box changes, so the limit goes up first.
@@ -1261,6 +1700,7 @@ internal sealed class PortraitBetweenLayout
             outline.OffsetTop = outlineSnap.InitialOffsetTop - grow / 2f;
             outline.OffsetBottom = outlineSnap.InitialOffsetBottom + grow / 2f;
         }
+        GrowOptionFlashes(option, grow);
         if (option.GetNodeOrNull<Control>("HBoxContainer") is { } row)
         {
             // Placed by its offsets inside the row, 13 units from its top and bottom.
@@ -1269,12 +1709,40 @@ internal sealed class PortraitBetweenLayout
         }
         if (option.GetNodeOrNull<Control>("%Text") is { } label)
         {
+            PortraitControlSnapshot textSnap = Capture(label, captureVisible: false);
+            label.CustomMinimumSize = new Vector2(
+                Math.Max(textSnap.InitialCustomMinimumSize.X, 860f),
+                Math.Max(textSnap.InitialCustomMinimumSize.Y, 74f + grow));
             ulong id = label.GetInstanceId();
             if (!_labelMaxFontSizes.ContainsKey(id) && label.Get("MaxFontSize").VariantType == Variant.Type.Int)
             {
                 _labelMaxFontSizes[id] = label.Get("MaxFontSize").AsInt32();
                 label.Set("MaxFontSize", EventTextFontSize);
             }
+            if (!_labelMinFontSizes.ContainsKey(id) && label.Get("MinFontSize").VariantType == Variant.Type.Int)
+            {
+                _labelMinFontSizes[id] = label.Get("MinFontSize").AsInt32();
+                label.Set("MinFontSize", 24);
+            }
+            SetRichFontSize(label, EventTextFontSize);
+            if (label.IsInsideTree() && label.HasMethod("RefreshSize")) label.Call("RefreshSize");
+        }
+    }
+
+    /// <summary>
+    /// An option's red glow (shown while the option would kill the player) and its blue glow (shown when it is chosen) are
+    /// fixed-size rects centred on the row and drawn behind its frame. Unless they grow with the row, the taller frame
+    /// covers them and the warning cannot be seen.
+    /// </summary>
+    private void GrowOptionFlashes(Control option, float grow)
+    {
+        if (grow <= 0f) return;
+        foreach (string name in new[] { "RedFlash", "BlueFlash" })
+        {
+            if (option.GetNodeOrNull<Control>(name) is not { } flash) continue;
+            PortraitControlSnapshot flashSnap = Capture(flash, captureVisible: false);
+            flash.OffsetTop = flashSnap.InitialOffsetTop - grow / 2f;
+            flash.OffsetBottom = flashSnap.InitialOffsetBottom + grow / 2f;
         }
     }
 
@@ -1308,17 +1776,83 @@ internal sealed class PortraitBetweenLayout
         }
     }
 
-    // ---- Rest site -------------------------------------------------------------------------------------------------------
+    /// <summary>
+    /// The banner that names an ancient: its epithet is drawn at 22 units (7.6 pt) centred under the name as it appears, then
+    /// at 18 (6.2 pt) on the lower edge under the name in the lower left corner. The game sets each size once, so the epithet is
+    /// kept at 11 pt each frame. The name moves up by what the epithet's text grows toward it, or their outlines would touch.
+    /// </summary>
+    private void KeepAncientEpithetReadable(Control banner)
+    {
+        if (banner.GetNodeOrNull<Label>("Epithet") is not { } epithet) return;
+        ulong id = epithet.GetInstanceId();
+        int size = epithet.GetThemeFontSize("font_size");
+        if (size < ReadableFontSize)
+        {
+            _labelFontSizes[id] = (epithet.HasThemeFontSizeOverride("font_size"), size);
+            epithet.AddThemeFontSizeOverride("font_size", ReadableFontSize);
+        }
+        if (epithet.GetNodeOrNull<Control>("Title") is not { } title || !_labelFontSizes.TryGetValue(id, out (bool Had, int Size) game))
+            return;
+        float rise = (ReadableFontSize - game.Size) * (epithet.VerticalAlignment == VerticalAlignment.Bottom ? 1f : 0.5f);
+        ulong titleId = title.GetInstanceId();
+        float y = title.Position.Y;
+        float gameY = _ancientTitles.TryGetValue(titleId, out (float GameY, float PortraitY) placed) && Mathf.IsEqualApprox(y, placed.PortraitY)
+            ? placed.GameY
+            : y;
+        float portraitY = gameY - rise;
+        if (!Mathf.IsEqualApprox(y, portraitY)) title.Position = new Vector2(title.Position.X, portraitY);
+        _ancientTitles[titleId] = (gameY, portraitY);
+    }
 
     /// <summary>
-    /// The rest site's options are a row of 247 x 163 buttons, 100 apart, with a 28 unit (10 point) label under each, in
-    /// the middle of an empty screen. The row is drawn as large as its buttons fit the width, up to a third larger (two
-    /// options), and smaller when four or more would pass the screen's edges. The pivot is above the row's middle, so
-    /// the row stays under the question above it and its labels stay above the description below.
+    /// The rest site's options are a row of 247 x 163 buttons, 100 apart, with a 28 unit (10 point) label under each.
+    /// Up to three options stay in one scaled row; four or more wrap into two rows inside ChoicesContainer without
+    /// reparenting, pushing Description below the second row so buttons stay large and tappable.
     /// </summary>
     private void UpdateRestSitePortrait(Control room, Vector2 canvas)
     {
         if (room.GetNodeOrNull<Control>("%ChoicesContainer") is not { } choices) return;
+        List<Control> buttons = choices.GetChildren().OfType<Control>()
+            .Where(c => c.Visible && !c.IsQueuedForDeletion())
+            .ToList();
+        if (buttons.Count >= 4)
+        {
+            PortraitRestSiteTwoRowLayout layout = PortraitBetweenMath.ComputeRestSiteTwoRowLayout(buttons.Count, canvas.X);
+            PortraitControlSnapshot snap = Capture(choices, captureVisible: false);
+            _restTwoRowContainers.Add(choices.GetInstanceId());
+            float halfW = layout.ContainerWidth * 0.5f;
+            float targetBottom = snap.InitialOffsetTop + layout.ContainerHeight;
+            if (Math.Abs(choices.OffsetLeft + halfW) > 0.5f || Math.Abs(choices.OffsetRight - halfW) > 0.5f ||
+                Math.Abs(choices.OffsetTop - snap.InitialOffsetTop) > 0.5f || Math.Abs(choices.OffsetBottom - targetBottom) > 0.5f)
+            {
+                choices.OffsetLeft = -halfW;
+                choices.OffsetRight = halfW;
+                choices.OffsetTop = snap.InitialOffsetTop;
+                choices.OffsetBottom = targetBottom;
+            }
+            var twoRowPivot = new Vector2(halfW, 0f);
+            var twoRowScale = new Vector2(layout.Scale, layout.Scale);
+            if (!choices.PivotOffset.IsEqualApprox(twoRowPivot)) choices.PivotOffset = twoRowPivot;
+            if (!choices.Scale.IsEqualApprox(twoRowScale)) choices.Scale = twoRowScale;
+            for (int i = 0; i < buttons.Count && i < layout.Positions.Count; i++)
+            {
+                var pos = new Vector2(layout.Positions[i].CenterX, layout.Positions[i].CenterY);
+                if (buttons[i].Position.DistanceSquaredTo(pos) > 0.25f) buttons[i].Position = pos;
+            }
+            if (room.GetNodeOrNull<Control>("%Description") is { } desc)
+            {
+                PortraitControlSnapshot descSnap = Capture(desc, captureVisible: false);
+                float descTop = Math.Max(descSnap.InitialOffsetTop, snap.InitialOffsetTop + layout.VisualHeight + 28f);
+                float descHeight = descSnap.InitialOffsetBottom - descSnap.InitialOffsetTop;
+                if (Math.Abs(desc.OffsetTop - descTop) > 0.5f || Math.Abs(desc.OffsetBottom - (descTop + descHeight)) > 0.5f)
+                {
+                    desc.OffsetTop = descTop;
+                    desc.OffsetBottom = descTop + descHeight;
+                }
+            }
+            return;
+        }
+
         float width = choices.GetCombinedMinimumSize().X;
         float scale = Math.Clamp(
             PortraitBetweenMath.FitScale(width, canvas.X - 40f, RestChoicesMaxScale), RestChoicesMinScale, RestChoicesMaxScale);
@@ -1328,8 +1862,6 @@ internal sealed class PortraitBetweenLayout
         choices.PivotOffset = pivot;
         choices.Scale = new Vector2(scale, scale);
     }
-
-    // ---- shared --------------------------------------------------------------------------------------------------------
 
     private PortraitControlSnapshot Capture(Control control, bool captureVisible)
     {
@@ -1345,9 +1877,9 @@ internal sealed class PortraitBetweenLayout
     }
 
     /// <summary>
-    /// Gives a control a hit area of at least this size on the canvas, centred on it, without changing its picture (row
-    /// 21h; PhoneHitArea). A container would lay the area out as one of its own children, so there it hangs from a child
-    /// the container may size as it likes. Taken away again in landscape.
+    /// Gives a control a hit area of at least this size on the canvas, centred on it, without changing its picture
+    /// (<see cref="PhoneHitArea"/>). A container would lay the area out as one of its own children, so there it hangs
+    /// from a child the container may size as it likes. Taken away again in landscape.
     /// </summary>
     private void EnsureHitPad(Control target, float canvasWidth, float canvasHeight)
     {
@@ -1387,6 +1919,23 @@ internal sealed class PortraitBetweenLayout
         }
     }
 
+    /// <summary>
+    /// Sets the limits a label that fits its text to its box (MegaLabel, MegaRichTextLabel) sizes it between, keeping the game's
+    /// limits for landscape, and refits it.
+    /// </summary>
+    private void SetFontLimits(Control label, int min, int max)
+    {
+        if (label.Get("MinFontSize").VariantType != Variant.Type.Int || label.Get("MaxFontSize").VariantType != Variant.Type.Int) return;
+        if (label.Get("MinFontSize").AsInt32() == min && label.Get("MaxFontSize").AsInt32() == max) return;
+        ulong id = label.GetInstanceId();
+        _labelMinFontSizes.TryAdd(id, label.Get("MinFontSize").AsInt32());
+        _labelMaxFontSizes.TryAdd(id, label.Get("MaxFontSize").AsInt32());
+        label.Set("MinFontSize", min);
+        label.Set("MaxFontSize", max);
+        _refitLabels.Add(id);
+        if (label.IsInsideTree()) label.Call("AdjustFontSize");
+    }
+
     /// <summary>Sets every font size of a rich text label that does not size itself, keeping what it had for landscape.</summary>
     private void SetRichFontSize(Control label, int size)
     {
@@ -1416,10 +1965,10 @@ internal sealed class PortraitBetweenLayout
         Type type = map.GetType();
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
         if (map.GetNodeOrNull<Control>("TheMap") is not { } theMap ||
-            type.GetField("_bossPointNode", Flags)?.GetValue(map) is not Control boss ||
-            type.GetField("_startingPointNode", Flags)?.GetValue(map) is not Control start)
+            type.GetField("_bossPointNode", Flags)?.GetValue(map) is not Control boss || !GodotObject.IsInstanceValid(boss) ||
+            type.GetField("_startingPointNode", Flags)?.GetValue(map) is not Control start || !GodotObject.IsInstanceValid(start))
             return new MapScrollRange(-600f, 1800f);
-        Control topBoss = type.GetField("_secondBossPointNode", Flags)?.GetValue(map) is Control second && second.IsVisibleInTree() &&
+        Control topBoss = type.GetField("_secondBossPointNode", Flags)?.GetValue(map) is Control second && GodotObject.IsInstanceValid(second) && second.IsVisibleInTree() &&
             second.GlobalPosition.Y < boss.GlobalPosition.Y ? second : boss;
         float bossTop = topBoss.GetGlobalRect().Position.Y - theMap.GlobalPosition.Y;
         float startBottom = start.GetGlobalRect().End.Y - theMap.GlobalPosition.Y;

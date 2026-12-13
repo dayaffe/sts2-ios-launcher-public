@@ -11,9 +11,11 @@ namespace STS2Mobile.GameHost;
 /// <summary>
 /// <c>touch-rewards</c>, with real touch events: a long press on Ascender's Bane and
 /// whether every tip is inside the screen; how far the other hand cards move while one card is pressed and after it is let go; a
-/// fight ended by Strikes dragged onto the enemies, with a potion, a relic and a second card reward added, and the screen that
-/// follows; a card reward picked by a tap and then Choose (a tap first, then a tap on another card, then Choose), and a second
-/// card reward skipped. Portrait only: landscape is the game's own (<c>stock-landscape</c>).
+/// fight ended by Strikes dragged onto the enemies, with two gold rows, a potion, a relic and a second card reward added, and the
+/// screen that follows; one tap taking a gold row, and a release with no press taking nothing; a card reward picked by a tap and
+/// then Choose (a tap first, a tap on bare screen letting it go, then a tap on another card, then Choose), and a second card
+/// reward skipped. Portrait only: landscape rewards are checked by
+/// <c>landscape-hand-choices</c> and <c>loot-rows-landscape</c>.
 /// </summary>
 internal static partial class PortraitProof
 {
@@ -28,6 +30,7 @@ internal static partial class PortraitProof
         await WaitFramesAsync(tree, 20);
         await EnterEncounterAsync(Sts2, tree, player, "NIBBITS_NORMAL", 42UL);
         var results = new List<string>();
+        await CheckPauseHudAsync(tree, results);
         Vector2 backdrop = new(540f, 420f);
 
         // A long press on Ascender's Bane (Eternal, Unplayable, Ethereal): the card large, and every tip inside the screen.
@@ -41,7 +44,7 @@ internal static partial class PortraitProof
         await WaitMsecAsync(tree, 800);
         SendTouch(tree, pressAt, pressed: false);
         await WaitFramesAsync(tree, 40);
-        await TouchStepAsync(tree, "touch-long-tips", $"card={CardId(bane)} inspect={(InspectOpen(game) ? "open" : "closed")} {TipsInsideCanvas(tree, game)} {DescribeTipSets(game)}", results);
+        await TouchStepAsync(tree, "touch-long-tips", $"card={CardId(bane)} inspect={(FullInspectOpen(game) ? "open" : "closed")} {TipsInsideCanvas(tree, game)} {DescribeTipSets(game)}", results);
         await TapAsync(tree, backdrop);
         await WaitFramesAsync(tree, 40);
 
@@ -50,12 +53,12 @@ internal static partial class PortraitProof
         await WaitFramesAsync(tree, 60);
         string still = await MeasureHandStillnessAsync(tree, game, touchedIndex: 2);
         await TouchStepAsync(tree, "touch-hand-still", still, results);
-        if (InspectOpen(game)) { await TapAsync(tree, backdrop); await WaitFramesAsync(tree, 40); }
+        if (FullInspectOpen(game) || PhoneTouchCards.RaisedHolder != null) { await TapAsync(tree, backdrop); await WaitFramesAsync(tree, 40); }
         await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD", "BASH", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
         await WaitFramesAsync(tree, 60);
         string stillTwoRows = await MeasureHandStillnessAsync(tree, game, touchedIndex: 5);
         await TouchStepAsync(tree, "touch-hand-still-two-rows", stillTwoRows, results);
-        if (InspectOpen(game)) { await TapAsync(tree, backdrop); await WaitFramesAsync(tree, 40); }
+        if (FullInspectOpen(game) || PhoneTouchCards.RaisedHolder != null) { await TapAsync(tree, backdrop); await WaitFramesAsync(tree, 40); }
 
         // A fight won by touch: a potion, a relic and a second card reward on top of the gold and card the fight gives.
         string added = "none";
@@ -64,14 +67,16 @@ internal static partial class PortraitProof
         {
             const string rewardNs = "MegaCrit.Sts2.Core.Rewards.";
             object options = CallStatic(GameType("MegaCrit.Sts2.Core.Runs.CardCreationOptions"), "ForRoom", player, Prop(room, "RoomType"))!;
+            Call(room, "AddExtraReward", player, NewWithDefaults(GameType(rewardNs + "GoldReward"), 11, player));
+            Call(room, "AddExtraReward", player, NewWithDefaults(GameType(rewardNs + "GoldReward"), 12, player));
             Call(room, "AddExtraReward", player, NewWithDefaults(GameType(rewardNs + "PotionReward"), player));
             Call(room, "AddExtraReward", player, NewWithDefaults(GameType(rewardNs + "RelicReward"), player));
             Call(room, "AddExtraReward", player, NewWithDefaults(GameType(rewardNs + "CardReward"), options, 3, player));
-            added = "potion relic card";
+            added = "gold gold potion relic card";
         }
         await RunConsoleCmdAsync(Sts2, "DamageConsoleCmd", player, ["44"]);
         await WaitFramesAsync(tree, 60);
-        for (int attempt = 0; attempt < 4 && GetLivingEnemyNodes(tree, Sts2).Count > 0; attempt++)
+        for (int attempt = 0; attempt < 4 && GetLivingEnemyNodes(tree).Count > 0; attempt++)
         {
             await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
             await SetPlayerEnergyAsync(Sts2, player, 9m);
@@ -84,37 +89,36 @@ internal static partial class PortraitProof
             await WaitFramesAsync(tree, 1);
             rewards = FindScreen(tree, "NRewardsScreen");
         }
-        // On a phone, two quick taps on one spot as the list opened took the gold and then the card reward that slid up under
-        // the finger. The same two taps here, on the first row while the list fades in, must take nothing.
-        string early = "no list";
-        if (rewards != null && RewardButtons(rewards).FirstOrDefault() is { } firstRow)
-        {
-            int rowsBefore = RewardButtons(rewards).Count;
-            await WaitFramesAsync(tree, 4);
-            Vector2 spot = CentreOf(firstRow);
-            await TapAsync(tree, spot);
-            await WaitFramesAsync(tree, 8);
-            await TapAsync(tree, spot);
-            await WaitFramesAsync(tree, 4);
-            early = $"early-taps rows={rowsBefore}->{RewardButtons(rewards).Count} cardscreen={(FindScreen(tree, "NCardRewardSelectionScreen") != null)}";
-        }
         await WaitFramesAsync(tree, 90);
         rewards ??= FindScreen(tree, "NRewardsScreen");
-        await TouchStepAsync(tree, "touch-rewards", $"added={added} enemies={GetLivingEnemyNodes(tree, Sts2).Count} {early} open={(rewards != null && PhoneRewardTapGuard.IsOpen(rewards))} {DescribeRewardScreens(tree)}", results);
+        int rewardsVisibleHand = VisibleHandCount(tree);
+        Rect2 initialRewardsRect = rewards?.GetNodeOrNull<Control>("Rewards") is { } initWin ? CanvasRectOf(initWin) : default;
+        Rect2 initialMaskRect = rewards?.GetNodeOrNull<Control>("%RewardContainerMask") is { } initMask ? CanvasRectOf(initMask) : default;
+        await TouchStepAsync(tree, "touch-rewards", $"added={added} enemies={GetLivingEnemyNodes(tree).Count} open={(rewards != null && PhoneRewardTapGuard.IsOpen(rewards))} visible-hand={rewardsVisibleHand} {DescribeRewardScreens(tree)}", results);
+        if (rewardsVisibleHand != 0)
+            throw new InvalidOperationException($"Combat hand remained visible behind NRewardsScreen (count={rewardsVisibleHand}).");
+        if (initialRewardsRect.Size.Y < 1100f)
+            throw new InvalidOperationException($"NRewardsScreen opened too short (height={initialRewardsRect.Size.Y:F1}, expected extended height >= 1100).");
         // The first relic reward shows the game's relic tutorial over the list; close it as a player would.
         DismissFtues(tree, Sts2);
         await WaitFramesAsync(tree, 40);
         await TouchStepAsync(tree, "touch-rewards-list", DescribeRewardScreens(tree), results);
+        if (rewards != null) await CheckSingleTapPickupAsync(tree, rewards, results);
 
-        // The first card reward: a tap selects, a tap on another card moves the selection, Choose takes it.
+        // Open the offer right after collecting gold.
         int deckBefore = DeckCards(player).Count;
-        if (rewards != null && RewardButtons(rewards).FirstOrDefault(b => RewardKind(b) == "CardReward") is { } cardButton)
-        {
-            await TapAsync(tree, CentreOf(cardButton));
-            await WaitFramesAsync(tree, 70);
-        }
+        await OpenOfferAfterPickupAsync(tree, player, "GoldReward", results);
         Control? cardScreen = FindScreen(tree, "NCardRewardSelectionScreen");
-        await TouchStepAsync(tree, "touch-card-reward-open", DescribeCardScreen(cardScreen, player), results);
+        int cardRewardVisibleHand = VisibleHandCount(tree);
+        int initialHovered = cardScreen == null ? -1 : HoveredRewardCardCount(cardScreen);
+        int initialOutlined = cardScreen == null ? -1 : OutlinedRewardCardCount(cardScreen);
+        await TouchStepAsync(tree, "touch-card-reward-open", $"visible-hand={cardRewardVisibleHand} hovered={initialHovered} outlined-count={initialOutlined} {DescribeCardScreen(cardScreen, player)}", results);
+        if (cardRewardVisibleHand != 0)
+            throw new InvalidOperationException($"Combat hand remained visible behind NCardRewardSelectionScreen (count={cardRewardVisibleHand}).");
+        if (initialHovered != 0)
+            throw new InvalidOperationException($"Stale initial hover remained on NCardRewardSelectionScreen (hovered={initialHovered}).");
+        if (initialOutlined != 0)
+            throw new InvalidOperationException($"Stale selection outline remained on initial NCardRewardSelectionScreen (outlined={initialOutlined}).");
         if (cardScreen != null)
         {
             List<Control> cards = RewardCards(cardScreen);
@@ -122,39 +126,111 @@ internal static partial class PortraitProof
             {
                 await TapAsync(tree, CentreOf(cards[0]));
                 await WaitFramesAsync(tree, 30);
-                await TouchStepAsync(tree, "touch-card-select-first", DescribeCardScreen(FindScreen(tree, "NCardRewardSelectionScreen"), player), results);
+                Control? active = FindScreen(tree, "NCardRewardSelectionScreen");
+                int outlinedCount = active == null ? -1 : OutlinedRewardCardCount(active);
+                await TouchStepAsync(tree, "touch-card-select-first", $"outlined-count={outlinedCount} {DescribeCardScreen(active, player)}", results);
+                if (outlinedCount != 1)
+                    throw new InvalidOperationException($"Expected exactly 1 outline after first tap, got {outlinedCount}.");
+
+                if (active != null)
+                {
+                    await TapAsync(tree, BareSpot(tree, game, active, cards));
+                    await WaitFramesAsync(tree, 30);
+                    int bareOutlined = OutlinedRewardCardCount(active);
+                    bool bareChoose = ChooseButton(active)?.GetType().GetProperty("IsEnabled")?.GetValue(ChooseButton(active)) is true;
+                    await TouchStepAsync(tree, "touch-card-select-bare-tap", $"outlined-count={bareOutlined} {DescribeCardScreen(active, player)}", results);
+                    if (bareOutlined != 0 || PhoneCardRewardChoice.SelectedIndex(active) != -1 || bareChoose)
+                        throw new InvalidOperationException($"A tap on bare screen kept the card selected: outlined={bareOutlined} selected={PhoneCardRewardChoice.SelectedIndex(active)} chooseEnabled={bareChoose}.");
+                }
             }
             if (cards.Count > 2 && GodotObject.IsInstanceValid(cards[2]))
             {
                 await TapAsync(tree, CentreOf(cards[2]));
                 await WaitFramesAsync(tree, 30);
-                await TouchStepAsync(tree, "touch-card-select-third", DescribeCardScreen(FindScreen(tree, "NCardRewardSelectionScreen"), player), results);
+                Control? active = FindScreen(tree, "NCardRewardSelectionScreen");
+                int outlinedCount = active == null ? -1 : OutlinedRewardCardCount(active);
+                await TouchStepAsync(tree, "touch-card-select-third", $"outlined-count={outlinedCount} {DescribeCardScreen(active, player)}", results);
+                if (outlinedCount != 1)
+                    throw new InvalidOperationException($"Expected exactly 1 outline after switching selection, got {outlinedCount}.");
             }
             if (ChooseButton(FindScreen(tree, "NCardRewardSelectionScreen")) is { } choose)
             {
                 await TapAsync(tree, CentreOf(choose));
                 await WaitFramesAsync(tree, 70);
             }
+            Control? afterChooseRewards = FindScreen(tree, "NRewardsScreen");
+            Rect2 chosenRewardsRect = afterChooseRewards?.GetNodeOrNull<Control>("Rewards") is { } chosenWin ? CanvasRectOf(chosenWin) : default;
+            Rect2 chosenMaskRect = afterChooseRewards?.GetNodeOrNull<Control>("%RewardContainerMask") is { } chosenMask ? CanvasRectOf(chosenMask) : default;
             await TouchStepAsync(tree, "touch-card-chosen", $"deck={deckBefore}->{DeckCards(player).Count} {DescribeRewardScreens(tree)}", results);
+            if (DeckCards(player).Count != deckBefore + 1)
+                throw new InvalidOperationException("Choose must add exactly one card.");
+            if (chosenRewardsRect.HasArea() && Math.Abs(chosenRewardsRect.Size.Y - initialRewardsRect.Size.Y) > 2f)
+                throw new InvalidOperationException($"NRewardsScreen height jumped from {initialRewardsRect.Size.Y:F1} to {chosenRewardsRect.Size.Y:F1}.");
+            if (chosenMaskRect.HasArea() && Math.Abs(chosenMaskRect.Size.Y - initialMaskRect.Size.Y) > 2f)
+                throw new InvalidOperationException($"NRewardsScreen mask height jumped from {initialMaskRect.Size.Y:F1} to {chosenMaskRect.Size.Y:F1}.");
         }
 
-        // The second card reward, skipped.
-        rewards = FindScreen(tree, "NRewardsScreen");
-        if (rewards != null && RewardButtons(rewards).FirstOrDefault(b => RewardKind(b) == "CardReward") is { } second)
+        // The second card reward: select a card, skip, reopen the same card reward, and verify no stale or duplicate outlines.
+        await OpenOfferAfterPickupAsync(tree, player, "PotionReward", results);
+        if (FindScreen(tree, "NCardRewardSelectionScreen") is { } secondScreen)
         {
-            await TapAsync(tree, CentreOf(second));
-            await WaitFramesAsync(tree, 70);
-            Control? secondScreen = FindScreen(tree, "NCardRewardSelectionScreen");
-            await TouchStepAsync(tree, "touch-card-reward-second", DescribeCardScreen(secondScreen, player), results);
-            Control? skip = secondScreen == null ? null : Descendants(secondScreen).OfType<Control>()
-                .FirstOrDefault(c => c.GetType().Name == "NCardRewardAlternativeButton" && c.Name != PhoneCardRewardChoice.ChooseButtonName);
-            int deckBeforeSkip = DeckCards(player).Count;
-            if (skip != null)
+            int openOutlined = OutlinedRewardCardCount(secondScreen);
+            await TouchStepAsync(tree, "touch-card-reward-second", $"outlined-count={openOutlined} {DescribeCardScreen(secondScreen, player)}", results);
+            if (openOutlined != 0)
+                throw new InvalidOperationException($"Second card reward opened with stale outline (outlined={openOutlined}).");
+            List<Control> secondCards = RewardCards(secondScreen);
+            if (secondCards.Count > 0)
             {
-                await TapAsync(tree, CentreOf(skip));
-                await WaitFramesAsync(tree, 70);
+                await TapAsync(tree, CentreOf(secondCards[0]));
+                await WaitFramesAsync(tree, 30);
+                if (OutlinedRewardCardCount(secondScreen) != 1)
+                    throw new InvalidOperationException($"Expected 1 outline before Skip, got {OutlinedRewardCardCount(secondScreen)}.");
             }
-            await TouchStepAsync(tree, "touch-card-skipped", $"skip={(skip != null)} deck={deckBeforeSkip}->{DeckCards(player).Count} {DescribeRewardScreens(tree)}", results);
+            Control skip = Descendants(secondScreen).OfType<Control>()
+                .First(c => c.GetType().Name == "NCardRewardAlternativeButton" && c.Name != PhoneChooseButton.Name);
+            int deckBeforeSkip = DeckCards(player).Count;
+            await TapAsync(tree, CentreOf(skip));
+            await WaitFramesAsync(tree, 70);
+            if (DeckCards(player).Count != deckBeforeSkip || FindScreen(tree, "NCardRewardSelectionScreen") != null)
+                throw new InvalidOperationException("Skip must close the offer and leave the deck intact.");
+
+            // Reopen the skipped card reward from the Loot list: pooled holders must have zero outlines and no stale hover.
+            Control? reopenScreen = await OpenCardRewardAsync(tree, FindScreen(tree, "NRewardsScreen"));
+            if (reopenScreen == null)
+                throw new InvalidOperationException("Skipped card reward could not be reopened from Loot.");
+            int reopenOutlined = OutlinedRewardCardCount(reopenScreen);
+            int reopenHovered = HoveredRewardCardCount(reopenScreen);
+            bool reopenChooseEnabled = ChooseButton(reopenScreen)?.GetType().GetProperty("IsEnabled")?.GetValue(ChooseButton(reopenScreen)) is true;
+            await TouchStepAsync(tree, "touch-card-reward-reopen", $"hovered={reopenHovered} outlined-count={reopenOutlined} {DescribeCardScreen(reopenScreen, player)}", results);
+            if (reopenOutlined != 0 || PhoneCardRewardChoice.SelectedIndex(reopenScreen) != -1 || reopenChooseEnabled || reopenHovered != 0)
+                throw new InvalidOperationException($"Reopened card reward kept stale selection state: outlined={reopenOutlined} selected={PhoneCardRewardChoice.SelectedIndex(reopenScreen)} chooseEnabled={reopenChooseEnabled} hovered={reopenHovered}.");
+
+            List<Control> reopenCards = RewardCards(reopenScreen);
+            if (reopenCards.Count > 1)
+            {
+                await TapAsync(tree, CentreOf(reopenCards[1]));
+                await WaitFramesAsync(tree, 30);
+                int selOutlined = OutlinedRewardCardCount(reopenScreen);
+                await TouchStepAsync(tree, "touch-card-reopen-select", $"outlined-count={selOutlined} {DescribeCardScreen(reopenScreen, player)}", results);
+                if (selOutlined != 1 || PhoneCardRewardChoice.SelectedIndex(reopenScreen) != 1)
+                    throw new InvalidOperationException($"Reopened card selection failed: outlined={selOutlined} selected={PhoneCardRewardChoice.SelectedIndex(reopenScreen)}.");
+            }
+            if (reopenCards.Count > 2)
+            {
+                await TapAsync(tree, CentreOf(reopenCards[2]));
+                await WaitFramesAsync(tree, 30);
+                int switchOutlined = OutlinedRewardCardCount(reopenScreen);
+                if (switchOutlined != 1 || PhoneCardRewardChoice.SelectedIndex(reopenScreen) != 2)
+                    throw new InvalidOperationException($"Reopened selection switch kept multiple outlines: outlined={switchOutlined} selected={PhoneCardRewardChoice.SelectedIndex(reopenScreen)}.");
+            }
+
+            Control reopenSkip = Descendants(reopenScreen).OfType<Control>()
+                .First(c => c.GetType().Name == "NCardRewardAlternativeButton" && c.Name != PhoneChooseButton.Name);
+            await TapAsync(tree, CentreOf(reopenSkip));
+            await WaitFramesAsync(tree, 70);
+            if (DeckCards(player).Count != deckBeforeSkip || FindScreen(tree, "NCardRewardSelectionScreen") != null)
+                throw new InvalidOperationException("Second Skip must close the offer and leave the deck intact.");
+            await TouchStepAsync(tree, "touch-card-skipped", $"skip=True deck={deckBeforeSkip}->{DeckCards(player).Count} {DescribeRewardScreens(tree)}", results);
         }
 
         GD.Print("Touch rewards results: " + string.Join("; ", results));
@@ -170,9 +246,8 @@ internal static partial class PortraitProof
         Vector2 at = PointOnCard(touched, 0.5f, 0.25f);
         float held = 0f, after = 0f;
         SendTouch(tree, at, pressed: true);
-        // Held by the clock, longer than a tap and shorter than a long press, so neither opens the card large. A count of
-        // frames sat on the long press boundary and crossed it when the simulator ran slow.
-        ulong heldUntil = Time.GetTicksMsec() + (ulong)((STS2Mobile.Platform.TouchCardMath.TapSeconds + STS2Mobile.Platform.TouchCardMath.LongPressSeconds) * 500.0);
+        // Hold well below LongPressSeconds so the card is actively picked up without triggering full inspect.
+        ulong heldUntil = Time.GetTicksMsec() + (ulong)(STS2Mobile.Platform.TouchCardMath.LongPressSeconds * 500.0);
         while (Time.GetTicksMsec() < heldUntil)
         {
             await WaitFramesAsync(tree, 1);
@@ -185,7 +260,7 @@ internal static partial class PortraitProof
             await WaitFramesAsync(tree, 1);
             after = Math.Max(after, LargestMove(home));
         }
-        return $"cards={hand.Count} touched={touchedIndex} card-held={wasHeld} moved-while-held={held:F1} moved-after-release={after:F1} inspect={(InspectOpen(game) ? "open" : "closed")}";
+        return $"cards={hand.Count} touched={touchedIndex} card-held={wasHeld} moved-while-held={held:F1} moved-after-release={after:F1} inspect={(FullInspectOpen(game) ? "open" : "closed")}";
     }
 
     private static float LargestMove(Dictionary<Control, Vector2> home)
@@ -220,6 +295,16 @@ internal static partial class PortraitProof
         return new Rect2(new Vector2(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y)), (b - a).Abs());
     }
 
+    private static int VisibleHandCount(SceneTree tree) =>
+        Descendants(tree.Root).OfType<Control>()
+            .Count(c => c.GetType().Name == "NHandCardHolder" && c.IsVisibleInTree() && !c.IsQueuedForDeletion());
+
+    private static int HoveredRewardCardCount(Control cardScreen) =>
+        RewardCards(cardScreen).Count(c => Field(c, "_isHovered") is true);
+
+    private static int OutlinedRewardCardCount(Control cardScreen) =>
+        RewardCards(cardScreen).Count(PhoneTouchStyle.HasOutline);
+
     private static Control? FindScreen(SceneTree tree, string typeName) =>
         Descendants(tree.Root).OfType<Control>().FirstOrDefault(c => c.GetType().Name == typeName && c.IsInsideTree() && !c.IsQueuedForDeletion() && c.IsVisibleInTree());
 
@@ -247,7 +332,7 @@ internal static partial class PortraitProof
             .OrderBy(c => PhoneCardRewardChoice.OptionIndexOf(cardScreen, c)).ToList() ?? [];
 
     private static Control? ChooseButton(Control? cardScreen) =>
-        cardScreen == null ? null : Descendants(cardScreen).OfType<Control>().FirstOrDefault(c => c.Name == PhoneCardRewardChoice.ChooseButtonName);
+        cardScreen == null ? null : Descendants(cardScreen).OfType<Control>().FirstOrDefault(c => c.Name == PhoneChooseButton.Name);
 
     private static string DescribeCardScreen(Control? cardScreen, object player)
     {
@@ -258,7 +343,7 @@ internal static partial class PortraitProof
             ? $"{alts.GetType().Name}[{string.Join(",", alts.GetChildren().OfType<Control>().Select(c => $"{c.Name}:{CanvasRect(c)}"))}]"
             : "none";
         List<Control> cards = RewardCards(cardScreen);
-        int outlined = cards.FindIndex(c => c.GetNodeOrNull<Node>("PhoneSelectedOutline") is { } o && !o.IsQueuedForDeletion());
+        int outlined = cards.FindIndex(PhoneTouchStyle.HasOutline);
         string names = string.Join(",", cards.Select(c => c.GetType().GetProperty("CardModel")?.GetValue(c)?.GetType().Name ?? "?"));
         // Each card's place in its row, in the game's option order: equal before and after a tap when no card moved.
         string slots = string.Join(";", cards.Select(c => $"{c.Position.X:F0},{c.Position.Y:F0}"));

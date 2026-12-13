@@ -16,8 +16,6 @@ namespace STS2Mobile.FullGame;
 /// </summary>
 public partial class Launcher
 {
-    private bool _onTools;
-
     private void WireTools()
     {
         _view.ToolsRequested += () => OpenToolsAsync().FireAndForget("Tools");
@@ -64,7 +62,7 @@ public partial class Launcher
         });
 
         if (generation != _screenGeneration || _gameStarted) return;
-        EnterSubScreen(onTools: true);
+        EnterSubScreen(SubScreen.Tools);
         if (!preserveNotice) _view.SetNotice(null);
         GD.Print($"Tools storage: game={AppStorage.FormatBytes(storage.GameBytes)}, mods={AppStorage.FormatBytes(storage.ModsBytes)}, "
             + $"backups={AppStorage.FormatBytes(storage.SaveBackupsBytes)}, shaders={AppStorage.FormatBytes(storage.ShaderCacheBytes)}.");
@@ -74,20 +72,12 @@ public partial class Launcher
     /// <summary>Asks first, then clears the engine and Metal shader caches so the next launch re-warms effects without redownloading the game.</summary>
     private async Task ClearShaderCacheAsync(CancellationToken attempt)
     {
-        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Answered(bool first) => answer.TrySetResult(first);
-        _view.ChoiceMade += Answered;
-        try
+        if (!await _view.AskAsync(ToolsScreen.ClearShaderCacheQuestionFor(LauncherTheme.DeviceNoun()),
+                ToolsScreen.ClearShaderCacheLabel, ToolsScreen.KeepLabel, canGoBack: true, heading: ToolsScreen.Heading, cancel: attempt))
         {
-            _view.ShowChoice(ToolsScreen.ClearShaderCacheQuestionFor(LauncherTheme.DeviceNoun()),
-                ToolsScreen.ClearShaderCacheLabel, ToolsScreen.KeepLabel, canGoBack: true, heading: ToolsScreen.Heading);
-            if (!await answer.Task.WaitAsync(attempt))
-            {
-                await OpenToolsAsync();
-                return;
-            }
+            await OpenToolsAsync();
+            return;
         }
-        finally { _view.ChoiceMade -= Answered; }
 
         _view.ShowWorking(ToolsScreen.ClearShaderCacheWorking);
         string userRoot = ProjectSettings.GlobalizePath("user://");
@@ -97,32 +87,24 @@ public partial class Launcher
         {
             var result = await Task.Run(() => AppStorage.ClearShaderCache(userRoot, cachesRoot, bundleId), attempt);
             GD.Print($"Shader cache cleared: freed {result.FreedBytes} bytes ({result.RemovedItems} items, marker cleared: {result.WarmupMarkerCleared}).");
-            _view.SetNotice(ToolsScreen.ShaderCacheCleared(AppStorage.FormatBytes(result.FreedBytes)));
+            ShowReopen(ToolsScreen.ShaderCacheCleared(AppStorage.FormatBytes(result.FreedBytes)));
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             GD.PushError("Shader cache clear failed: " + error);
-            _view.SetNotice(ToolsScreen.ShaderCacheClearFailed(error));
+            ShowReopen("The shader cache could not be cleared. Close and reopen the app before trying again.");
         }
-        await OpenToolsAsync(preserveNotice: true);
     }
 
     /// <summary>Asks first, then backs up the saves and queues Unlock all, ending on the Tools screen with how it went. Cancel changes nothing.</summary>
     private async Task QueueUnlockAllAsync(CancellationToken attempt)
     {
-        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Answered(bool first) => answer.TrySetResult(first);
-        _view.ChoiceMade += Answered;
-        try
+        if (!await _view.AskAsync(ToolsScreen.QuestionFor(LauncherTheme.DeviceNoun()), ToolsScreen.ConfirmLabel, ToolsScreen.KeepLabel,
+                canGoBack: true, heading: ToolsScreen.Heading, cancel: attempt))
         {
-            _view.ShowChoice(ToolsScreen.QuestionFor(LauncherTheme.DeviceNoun()), ToolsScreen.ConfirmLabel, ToolsScreen.KeepLabel, canGoBack: true, heading: ToolsScreen.Heading);
-            if (!await answer.Task.WaitAsync(attempt))
-            {
-                await OpenToolsAsync();
-                return;
-            }
+            await OpenToolsAsync();
+            return;
         }
-        finally { _view.ChoiceMade -= Answered; }
         _view.ShowWorking(ToolsScreen.Working);
         try
         {

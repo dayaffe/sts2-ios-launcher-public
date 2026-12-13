@@ -197,14 +197,29 @@ public static class ModImport
     private static void CheckRefusedPath(string path)
     {
         string lower = path.ToLowerInvariant();
+        string logical = StripMetadataSuffixes(lower);
         if (HasExtension(lower, RefusedExtensions))
             throw new InvalidDataException($"The .pck contains {path}: a mod's pack cannot carry native libraries, C# sources, encrypted scripts or other packages.");
-        if (RefusedPaths.Contains(path, StringComparer.OrdinalIgnoreCase) || RefusedFolders.Any(folder => lower.StartsWith(folder, StringComparison.Ordinal))
-            || RefusedEngineFiles.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase))
+        if (RefusedPaths.Contains(logical, StringComparer.OrdinalIgnoreCase)
+            || RefusedFolders.Any(folder => lower.StartsWith(folder, StringComparison.Ordinal))
+            || RefusedEngineFiles.Contains(Path.GetFileName(logical), StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException($"The .pck replaces a file the app needs to start ({path}).");
     }
 
     // A remapped or imported file keeps its source's name with .remap or .import added.
-    private static bool HasExtension(string lower, string[] extensions) =>
-        extensions.Any(e => lower.EndsWith(e, StringComparison.Ordinal) || lower.EndsWith(e + ".remap", StringComparison.Ordinal) || lower.EndsWith(e + ".import", StringComparison.Ordinal));
+    private static string StripMetadataSuffixes(string lower)
+    {
+        while (true)
+        {
+            if (lower.EndsWith(".remap", StringComparison.Ordinal)) lower = lower[..^6];
+            else if (lower.EndsWith(".import", StringComparison.Ordinal)) lower = lower[..^7];
+            else return lower;
+        }
+    }
+
+    private static bool HasExtension(string lower, string[] extensions)
+    {
+        string logical = StripMetadataSuffixes(lower);
+        return extensions.Any(e => logical.EndsWith(e, StringComparison.Ordinal));
+    }
 }

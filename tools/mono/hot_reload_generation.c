@@ -4,7 +4,7 @@
 // Mods patch the game with hot reload updates. Mono 10.0.12 raises the generation
 // of updates a thread may see only on the thread that applies an update. Once an assembly has been updated, a read of its
 // metadata on any other thread looks for a delta at or below that thread's generation, finds none, and fails an assertion
-// (hot_reload.c, effective_table_mutant), as a thread pool task of the game did. Every thread sees the latest published
+// (hot_reload.c, effective_table_mutant). Every thread sees the latest published
 // update instead, and the thread applying one keeps the generation it is applying.
 #include <pthread.h>
 #include <stdint.h>

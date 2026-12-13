@@ -12,7 +12,7 @@ namespace STS2Mobile.GameHost;
 
 /// <summary>
 /// <c>STS2_PORTRAIT_PROOF=&lt;state&gt;</c> opens a requested portrait/landscape UI or combat state directly for unattended simulator
-/// verification. Never touches saved runs (<c>shouldSave: false</c>) and runs nothing unless set in the environment.
+/// verification. The run sequence uses the game's save so a subsequent launch can check its checkpoint.
 /// </summary>
 internal static partial class PortraitProof
 {
@@ -25,6 +25,14 @@ internal static partial class PortraitProof
         try
         {
             await DismissEarlyAccessIfPresentAsync(tree);
+            string language = OS.GetEnvironment("STS2_PROOF_LANGUAGE");
+            if (language.Length > 0 || mode is "shop-potions" or "shop-potions-portrait")
+            {
+                language = language.Length == 0 ? "eng" : language;
+                if (language is not ("eng" or "jpn" or "deu")) throw new ArgumentException("Proof language must be eng, jpn or deu.");
+                object loc = StaticProp(GameType("MegaCrit.Sts2.Core.Localization.LocManager"), "Instance")!;
+                if (!Equals(Prop(loc, "Language"), language)) Call(loc, "SetLanguage", language);
+            }
             switch (mode)
             {
                 case "settings-off":
@@ -41,6 +49,9 @@ internal static partial class PortraitProof
                     break;
                 case "relaunch-portrait":
                     await WaitFramesAsync(tree, 45);
+                    break;
+                case "resume-sequence":
+                    await ResumeSequenceAsync(tree);
                     break;
                 case "settings-live-off":
                     await OpenGraphicsSettingsAsync(tree, game);
@@ -61,8 +72,17 @@ internal static partial class PortraitProof
                 case "between-suite":
                     await RunBetweenFightProofSuiteAsync(tree, game);
                     break;
+                case "deck-browse":
+                    await RunDeckBrowseAsync(tree, game);
+                    break;
+                case "portrait-combat-touch":
+                    await RunCombatTouchAsync(tree, game);
+                    break;
                 case "audit-menus":
                     await RunMenuAuditAsync(tree, game);
+                    break;
+                case "mode-menus-portrait":
+                    await RunModeMenusPortraitAsync(tree, game);
                     break;
                 case "audit-run":
                     await RunInRunAuditAsync(tree, game);
@@ -70,29 +90,110 @@ internal static partial class PortraitProof
                 case "audit-landscape":
                     await RunLandscapeRestoreAuditAsync(tree, game);
                     break;
+                case "landscape-ux":
+                    await RunLandscapeUxAsync(tree, game);
+                    break;
+                case "events-landscape":
+                    await RunEventsLandscapeAsync(tree, game);
+                    break;
+                case "event-kill-glow":
+                case "event-kill-glow-landscape":
+                    await RunEventKillGlowAsync(tree, game, mode == "event-kill-glow");
+                    break;
                 case "audit-victory":
                     await RunVictoryAuditAsync(tree, game);
                     break;
                 case "touch-suite":
-                    await RunTouchSuiteAsync(tree, game);
+                    await RunTouchSuiteAsync(tree, game, landscape: false);
+                    break;
+                case "touch-suite-landscape":
+                    await RunTouchSuiteAsync(tree, game, landscape: true);
+                    break;
+                case "inspect-combat":
+                case "inspect-combat-portrait":
+                    await RunInspectCombatAsync(tree, game, mode == "inspect-combat-portrait");
                     break;
                 case "touch-rewards":
                     await RunTouchRewardsAsync(tree, game);
                     break;
-                case "touch-choices":
-                    await RunTouchChoicesAsync(tree, game);
+                case "jump-audit":
+                    await RunJumpAuditAsync(tree, game);
                     break;
-                case "stock-landscape":
-                    await RunStockLandscapeAsync(tree, game);
+                case "inspect-rewards":
+                case "inspect-rewards-landscape":
+                    await RunRewardInspectionAsync(tree, game, mode == "inspect-rewards");
+                    break;
+                case "loot-rows-landscape":
+                    await RunLootRowsAsync(tree, game);
+                    break;
+                case "map-routes":
+                case "map-routes-landscape":
+                    await RunMapRoutesAsync(tree, game, mode == "map-routes");
+                    break;
+                case "touch-choices":
+                    await RunTouchChoicesAsync(tree, game, landscape: false);
+                    break;
+                case "touch-choices-landscape":
+                    await RunTouchChoicesAsync(tree, game, landscape: true);
+                    break;
+                case "selection-grid":
+                case "selection-grid-portrait":
+                    await RunSelectionGridAsync(tree, game, mode == "selection-grid-portrait");
+                    break;
+                case "read-card-landscape":
+                    await RunReadCardAsync(tree, game);
+                    break;
+                case "landscape-end-turn":
+                    await RunLandscapeEndTurnAsync(tree, game);
+                    break;
+                case "portrait-combat-clarity":
+                    await RunPortraitCombatClarityAsync(tree, game);
+                    break;
+                case "discard-grid-portrait":
+                    await RunDiscardGridAsync(tree, game);
+                    break;
+                case "compendium-portrait":
+                    await RunCompendiumPortraitAsync(tree, game);
+                    break;
+                case "graphics-settings-landscape":
+                    await RunGraphicsSettingsLandscapeAsync(tree, game);
+                    break;
+                case "choice-consequences":
+                case "choice-consequences-portrait":
+                    await RunChoiceConsequencesAsync(tree, game, mode == "choice-consequences-portrait");
+                    break;
+                case "shop-potions":
+                case "shop-potions-portrait":
+                    await RunShopPotionsAsync(tree, game, mode == "shop-potions-portrait");
+                    break;
+                case "choice-order":
+                case "choice-order-portrait":
+                    await RunChoiceOrderAsync(tree, game, mode == "choice-order-portrait");
+                    break;
+                case "run-sequence":
+                case "run-sequence-portrait":
+                    await RunSequenceAsync(tree, game, mode == "run-sequence-portrait");
+                    break;
+                case "landscape-hand-choices":
+                    await RunLandscapeHandChoicesAsync(tree, game);
                     break;
                 case "switch-mid-choice":
                     await RunSwitchMidChoiceAsync(tree, game);
                     break;
+                case "inspect-combat-change":
+                    await RunCombatChangeDuringInspectAsync(tree, game);
+                    break;
                 case "map-acts":
                     await RunMapActsAsync(tree, game);
                     break;
-                case "phone-notes":
-                    await RunPhoneNotesAsync(tree, game);
+                case "hand-bosses-shop":
+                    await RunHandBossesShopAsync(tree, game);
+                    break;
+                case "enemy-size":
+                    await RunEnemySizeAsync(tree, game, bosses: false);
+                    break;
+                case "enemy-size-bosses":
+                    await RunEnemySizeAsync(tree, game, bosses: true);
                     break;
                 case "steam-lobby":
                     await RunSteamLobbyAsync();
@@ -117,7 +218,6 @@ internal static partial class PortraitProof
     {
         ClearNextStepFile();
 
-        // Ensure portrait mode is active before starting the combat run if not launched with portrait default.
         if (!STS2Mobile.Platform.SafeAreaCanvas.IsPortrait)
         {
             await OpenGraphicsSettingsAsync(tree, game);
@@ -139,7 +239,7 @@ internal static partial class PortraitProof
         // Exhaust 4 cards through CardCmd.Exhaust so NExhaustPileButton animates into the mid-bar next to Energy.
         await ExhaustCardsForProofAsync(sts2, ironcladPlayer, 4);
 
-        // Clear initial 5-card hand and build the exact 10-card 5+5 Theater Fan with 2/3 Energy affordability contrast.
+        // Replace the opening hand with ten cards, five per row, some costing more than the 2 of 3 Energy left so they draw darker.
         await ClearHandAsync(sts2, ironcladPlayer);
         string[] tenCardIds =
         [
@@ -157,7 +257,7 @@ internal static partial class PortraitProof
         LogCombatSnapshot(tree, "combat-10-cards");
         await WaitForHostStepAckAsync(tree, "combat-10-cards");
 
-        // 2. Collapse from 6 cards (2 rows: 3+3) down to 5 cards (1 row Classic Fan) by playing a card!
+        // 2. Play a card so the hand goes from 6 cards (two rows of 3) to 5 (one row).
         await TrimHandToAsync(sts2, ironcladPlayer, [
             "ARMAMENTS", "BODY_SLAM", "STRIKE_IRONCLAD", "BASH", "BARRICADE", "BLUDGEON"
         ]);
@@ -171,10 +271,10 @@ internal static partial class PortraitProof
         LogCombatSnapshot(tree, "combat-5-cards");
         await WaitForHostStepAckAsync(tree, "combat-5-cards");
 
-        // 3. Touch drag single-target BASH onto Enemy 0 and hold to capture live NTargetingArrow + selection reticle, then release!
+        // 3. Touch-drag BASH onto enemy 0 and hold, so the step captures the targeting arrow and reticle, then release.
         await SetPlayerEnergyAsync(sts2, ironcladPlayer, 2m);
         await WaitFramesAsync(tree, 25);
-        int bashIdx = FindHandCardIndexById(tree, sts2, "BASH");
+        int bashIdx = FindHandCardIndexById(tree, "BASH");
         if (bashIdx < 0) bashIdx = 0;
 
         int hpBefore = GetEnemyHp(sts2, enemyIndex: 0);
@@ -204,7 +304,7 @@ internal static partial class PortraitProof
         foreach (string powerId in new[] { "STRENGTH_POWER", "DEXTERITY_POWER", "THORNS_POWER", "ARTIFACT_POWER", "BLUR_POWER", "BARRICADE_POWER" })
             await RunConsoleCmdAsync(sts2, "ApplyPowerConsoleCmd", necroPlayer, [powerId, "3", "0"]);
 
-        // Ensure 7 cards in hand (4+3 two-row Theater Fan).
+        // Seven cards in hand, so the hand fans in two rows (4 and 3).
         while (CountHandHolders(tree) < 7)
             await RunConsoleCmdAsync(sts2, "CardConsoleCmd", necroPlayer, ["DEFEND_NECROBINDER", "Hand"]);
         await SetPlayerEnergyAsync(sts2, necroPlayer, 3m);
@@ -340,14 +440,10 @@ internal static partial class PortraitProof
         }
         GD.Print($"Portrait proof deck: opened by {opened}; first cards {DeckGridFirstCards(tree)}");
         await BetweenStepAsync(tree, "deck");
-        // A tap on the Card Type sort button: the grid sorts again (its first cards change) and the button keeps a touch.
-        if (Descendants(tree.Root).OfType<Control>().FirstOrDefault(n => n.Name == "CardTypeSorter" && n.IsVisibleInTree()) is { } sorter)
-        {
-            await TapAsync(tree, sorter.GetGlobalTransformWithCanvas() * (sorter.Size * 0.5f));
-            await WaitFramesAsync(tree, 40);
-            GD.Print($"Portrait proof deck: after the Card Type tap, first cards {DeckGridFirstCards(tree)}");
-            await BetweenStepAsync(tree, "deck-sorted");
-        }
+        Control deckSort = FindScreen(tree, "NDeckViewScreen")!.GetNode<Control>(PortraitDeckSort.NodeName);
+        await TapDeckSortAsync(tree, deckSort, "CardTypeSorter");
+        GD.Print($"Portrait proof deck: after the Card Type tap, first cards {DeckGridFirstCards(tree)}");
+        await BetweenStepAsync(tree, "deck-sorted");
         CloseCapstone(sts2);
         overlayType.GetMethod("Clear")!.Invoke(overlays, null);
         await WaitFramesAsync(tree, 30);
@@ -583,7 +679,7 @@ internal static partial class PortraitProof
             .ToList();
         Control holder = holders[Math.Clamp(cardIndexInHand, 0, holders.Count - 1)];
 
-        var enemyNodes = GetLivingEnemyNodes(tree, sts2);
+        var enemyNodes = GetLivingEnemyNodes(tree);
         Control enemy = enemyNodes[0];
         Control enemyHitbox = (Control)enemy.GetType().GetProperty("Hitbox")!.GetValue(enemy)!;
 
@@ -794,7 +890,7 @@ internal static partial class PortraitProof
         return 0;
     }
 
-    private static int FindHandCardIndexById(SceneTree tree, Assembly sts2, string entryId)
+    private static int FindHandCardIndexById(SceneTree tree, string entryId)
     {
         var holders = Descendants(tree.Root)
             .Where(n => n.GetType().FullName == "MegaCrit.Sts2.Core.Nodes.Cards.Holders.NHandCardHolder" &&
@@ -812,7 +908,7 @@ internal static partial class PortraitProof
         return -1;
     }
 
-    private static List<Control> GetLivingEnemyNodes(SceneTree tree, Assembly sts2)
+    private static List<Control> GetLivingEnemyNodes(SceneTree tree)
     {
         var list = new List<Control>();
         foreach (Node n in Descendants(tree.Root))
@@ -943,7 +1039,8 @@ internal static partial class PortraitProof
         bool thirtyRelics,
         bool pageTwo,
         bool addThreePotions = false,
-        bool closeRelicHover = false)
+        bool closeRelicHover = false,
+        bool shouldSave = false)
     {
         Assembly sts2 = typeof(NGame).Assembly;
         Type modelDbType = sts2.GetType("MegaCrit.Sts2.Core.Models.ModelDb", throwOnError: true)!;
@@ -987,12 +1084,12 @@ internal static partial class PortraitProof
                 .First(m => m.Name == "CreateForNewRun" && m.GetParameters().Length == 3);
             player = createPlayer.Invoke(null, [character, unlockState, 1UL])!;
             Equip(player, slotsAscensionTakes: 1, silent: true); // Ascension 10 takes a potion slot during InitializeNewRun.
-            await (Task)startRun.Invoke(game, [player, false, acts, emptyModifiers, "PORTRAIT21B", standardMode, false, 10, null])!;
+            await (Task)startRun.Invoke(game, [player, shouldSave, acts, emptyModifiers, "PORTRAIT21B", standardMode, false, 10, null])!;
         }
         else
         {
-            // Older builds take the character and make the run's player themselves, so it is equipped after the start.
-            var runTask = (Task)startRun.Invoke(game, [character, false, acts, emptyModifiers, "PORTRAIT21B", standardMode, 10, null])!;
+            // Where StartNewSingleplayerRun takes the character (Stable), the game makes the run's player, so it is equipped after the start.
+            var runTask = (Task)startRun.Invoke(game, [character, shouldSave, acts, emptyModifiers, "PORTRAIT21B", standardMode, 10, null])!;
             await runTask;
             object runState = runTask.GetType().GetProperty("Result")!.GetValue(runTask)!;
             player = ((IEnumerable)runState.GetType().GetProperty("Players")!.GetValue(runState)!).Cast<object>().First();

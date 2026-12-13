@@ -9,13 +9,12 @@ namespace STS2Mobile.FullGame;
 
 /// <summary>
 /// Cloud saves controller: loads local Standard/Modded save summaries and backup counts asynchronously,
-/// tracks which local save set the player selected for Send, and runs Get/Send with clear result notices.
+/// tracks which local save set the player selected for Send, and runs Get/Send, with a notice of each result.
 /// </summary>
 public partial class Launcher
 {
     private CloudSaveSendFlow _send = null!;
     private SaveSetKind _cloudSaveSet = SaveSetKind.Standard;
-    private bool _onCloudSaves;
 
     private void WireCloudSaves()
     {
@@ -59,7 +58,7 @@ public partial class Launcher
         }
 
         if (generation != _screenGeneration || _gameStarted) return;
-        EnterSubScreen(onCloudSaves: true);
+        EnterSubScreen(SubScreen.CloudSaves);
         if (!preserveNotice) _view.SetNotice(null);
         if (!modsEnabled && summary.Modded.Files == 0) _cloudSaveSet = SaveSetKind.Standard;
         _view.ShowCloudSaves(summary, modsEnabled, _cloudSaveSet, backupCount);

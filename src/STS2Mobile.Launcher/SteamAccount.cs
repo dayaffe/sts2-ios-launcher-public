@@ -5,7 +5,6 @@ public static class SteamAccount
 {
     public const string Working = "Changing the lock on the Steam sign-in...";
     public const string NotChanged = "The lock on the Steam sign-in was not changed. Try again.";
-    public const string NoPasscode = "This iPhone has no passcode, so the Steam sign-in cannot be locked. Set a passcode in Settings, then turn the lock on again.";
 
     public static string NoPasscodeFor(string device = "iPhone") =>
         $"This {device} has no passcode, so the Steam sign-in cannot be locked. Set a passcode in Settings, then turn the lock on again.";

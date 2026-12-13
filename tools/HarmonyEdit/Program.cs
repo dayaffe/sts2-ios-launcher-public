@@ -162,10 +162,10 @@ il = createReplacement.Body.GetILProcessor();
 il.InsertBefore(copiedAttributes[0], il.Create(OpCodes.Ldc_I4, ~(int)ParameterAttributes.HasDefault & 0xFFFF));
 il.InsertBefore(copiedAttributes[0], il.Create(OpCodes.And));
 
-// AccessTools.Identifiable is the only remaining HarmonyLib call into MonoMod.Core.Platforms.PlatformTriple. On a physical
-// iPhone, uname().machine is the hardware model (for example "iPhone12,3"), which MonoMod's PlatformDetection does not match
-// to Arm64, causing MacOSSystem's constructor to throw NotImplementedException. Because detours go through HostDetour rather
-// than MonoMod's native backend, MonoMod never pins methods, so normalizing ReflectedType to DeclaringType is all that is needed.
+// After the edits above, AccessTools.Identifiable is the only HarmonyLib call into MonoMod.Core.Platforms.PlatformTriple. On
+// a physical iPhone, uname().machine is the hardware model (for example "iPhone12,3"), which MonoMod's PlatformDetection does
+// not match to Arm64, so MacOSSystem's constructor would throw NotImplementedException. Because detours go through HostDetour
+// rather than MonoMod's native backend, MonoMod never pins methods, so normalizing ReflectedType to DeclaringType is enough.
 var accessTools = module.GetType("HarmonyLib.AccessTools") ?? throw new InvalidOperationException("HarmonyLib.AccessTools is missing.");
 var identifiable = accessTools.Methods.Single(m => m.Name == "Identifiable");
 if (!identifiable.IsStatic || !identifiable.HasBody || identifiable.Parameters.Count != 1

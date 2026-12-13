@@ -26,7 +26,7 @@ window/size/viewport_width=1920
 window/size/viewport_height=1080
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-; The launcher is portrait and the game landscape: sensor lets every orientation into the plist, and
+; The launcher is portrait and the game landscape or portrait: sensor lets every orientation into the plist, and
 ; native/orientation_guard.mm decides which one the app is in.
 window/handheld/orientation=6
 ; Cards are dragged upward from the bottom edge, which is also the iOS gesture for leaving an app.

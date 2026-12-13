@@ -16,7 +16,7 @@ using HarmonyLib;
 
 namespace HarmonyCheck;
 
-// No initializer: the game's loader applies these with its own Harmony.PatchAll. Every line the check looks for starts "HarmonyCheck:".
+// No initializer: the game's loader applies these with its own Harmony.PatchAll. Every line it logs starts "HarmonyCheck:".
 internal static class Report
 {
     public static void Line(string text) => GD.Print("HarmonyCheck: " + text);

@@ -6,9 +6,8 @@ using STS2Mobile.Platform;
 namespace STS2Mobile.FullGame;
 
 /// <summary>
-/// Reusable iOS HIG presentation widgets for the launcher: navigation bar, borderless inset grouped cards,
-/// tappable list rows with solid Settings-style icon wells and disclosure chevrons, toggle switches,
-/// segmented pickers, status pills, activity spinner, quiet section footers, and semantic notice banners.
+/// The launcher's widgets: the back button, grouped sections, tappable rows with icons and chevrons, toggle switches,
+/// segmented pickers, pills, the spinner, section footers and callout cards.
 /// </summary>
 public static class LauncherControls
 {
@@ -26,7 +25,11 @@ public static class LauncherControls
             group.AddChild(inset);
         }
 
-        var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var card = new PanelContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Pass,
+        };
         card.AddThemeStyleboxOverride("panel", LauncherTheme.Box(LauncherTheme.Surface, Colors.Transparent, 0, LauncherTheme.CardRadius, 0, 0));
         rows = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         rows.AddThemeConstantOverride("separation", 0);
@@ -39,7 +42,7 @@ public static class LauncherControls
         return group;
     }
 
-    /// <summary>Quiet iOS inset section footer for explanatory prose beneath a grouped card.</summary>
+    /// <summary>iOS inset section footer: explanatory text beneath a grouped card.</summary>
     public static MarginContainer FooterNote(string text, Color? color = null)
     {
         var note = LauncherTheme.Text(text, LauncherTheme.Body, LauncherTheme.CaptionSize, color ?? LauncherTheme.InkSecondary);
@@ -83,7 +86,7 @@ public static class LauncherControls
     /// <summary>
     /// Builds one tappable row inside a <see cref="Section"/> that auto-sizes to multi-line titles/subtitles
     /// without clipping. The inner <see cref="Button"/> carries <paramref name="buttonName"/> as its <c>Text</c>
-    /// so automated simulator taps work seamlessly.
+    /// so automated simulator taps can find the button by that name.
     /// </summary>
     public static Control MakeGroupedRow(
         string buttonName,
@@ -280,7 +283,7 @@ public static class LauncherControls
         return visual;
     }
 
-    /// <summary>Two-segment native iOS-style picker.</summary>
+    /// <summary>Two-segment picker in the iOS style.</summary>
     public static PanelContainer MakeSegmented(string leftLabel, string rightLabel, bool rightSelected, Action<bool> onSelect, out Button leftButton, out Button rightButton)
     {
         var track = MakeSegmented([leftLabel, rightLabel], rightSelected ? 1 : 0, index => onSelect(index == 1), out Button[] buttons);
@@ -289,10 +292,14 @@ public static class LauncherControls
         return track;
     }
 
-    /// <summary>Multi-segment native iOS-style picker supporting 2 to 4 choices.</summary>
+    /// <summary>Segmented picker in the iOS style; four or more labels use the smaller font.</summary>
     public static PanelContainer MakeSegmented(IReadOnlyList<string> labels, int selectedIndex, Action<int> onSelect, out Button[] buttons)
     {
-        var track = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var track = new PanelContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Pass,
+        };
         track.AddThemeStyleboxOverride("panel", LauncherTheme.Box(LauncherTheme.SurfaceElevated, Colors.Transparent, 0, 22, 6, 6));
         var row = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         row.AddThemeConstantOverride("separation", 6);
@@ -370,10 +377,14 @@ public static class LauncherControls
         return button;
     }
 
-    /// <summary>Borderless semantic callout card with an icon, bold title and wrapped body text.</summary>
+    /// <summary>A callout card with an icon, a bold title and wrapped body text.</summary>
     public static PanelContainer MakeCalloutCard(string title, string body, LauncherIconKind icon, Color fill, Color accent)
     {
-        var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var card = new PanelContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Pass,
+        };
         card.AddThemeStyleboxOverride("panel", LauncherTheme.Box(fill, Colors.Transparent, 0, LauncherTheme.CardRadius, 30, 22));
         var row = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
         row.AddThemeConstantOverride("separation", 20);
@@ -519,6 +530,7 @@ public static class LauncherControls
                 VirtualKeyboardType = keyboard,
                 CustomMinimumSize = new Vector2(0, LauncherTheme.TouchHeight),
                 SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                MouseFilter = Control.MouseFilterEnum.Pass,
                 ContextMenuEnabled = false,
             };
             Input.TextChanged += _ =>
@@ -681,7 +693,7 @@ public static class LauncherControls
         }
     }
 
-    /// <summary>Smooth 12-spoke iOS-style activity indicator drawn on a plain Control with a timer (no Godot script class needed).</summary>
+    /// <summary>12-spoke iOS-style activity indicator drawn on a plain Control with a timer (no Godot script class needed).</summary>
     public static Control MakeSpinner(float size = 72)
     {
         int phase = 0;

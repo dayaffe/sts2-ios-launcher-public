@@ -26,6 +26,7 @@ public sealed partial class PhoneOptionPaginator : NPaginator, IResettableSettin
         var template = scene.Instantiate<Control>();
         paginator.CustomMinimumSize = new Vector2(324, 64);
         paginator.SizeFlagsHorizontal = template.SizeFlagsHorizontal;
+        paginator.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         paginator.FocusMode = template.FocusMode;
         paginator.MouseFilter = template.MouseFilter;
         // The game finds its parts as %Label and %VfxLabel, which resolve through the scene owner.

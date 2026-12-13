@@ -296,6 +296,42 @@ public sealed class CloudClientUploadTests : IDisposable
     }
 
     [Fact]
+    public async Task EnumerateWithoutRetryFailsAfterOneAttemptWithNoBackoffWait()
+    {
+        int calls = 0;
+        _steam.Answer<CCloud_EnumerateUserFiles_Request>(_ =>
+        {
+            calls++;
+            throw new TimeoutException("Steam connection timed out");
+        });
+
+        await Assert.ThrowsAsync<TimeoutException>(() => _cloud.EnumerateAsync(CancellationToken.None, retry: false));
+        Assert.Equal(1, calls);
+        Assert.Empty(_waits);
+    }
+
+    [Fact]
+    public async Task EnumerateWithoutRetryTimesOutAtSingleCheckDeadlineAndPreservesCallerCancel()
+    {
+        var seenTokens = new List<CancellationToken>();
+        var calls = new BlockingCloud(seenTokens);
+        using var cloud = new CloudClient(calls, new HttpClient(new SteamOnlyHandler(new RecordingTransport(), CloudStorageAccess.Download)),
+            new HttpClient(new SteamOnlyHandler(new RecordingTransport(), CloudStorageAccess.Upload)),
+            new NullLogger(), (pause, _) => { _waits.Add(pause); return Task.CompletedTask; }, singleCheckTimeout: TimeSpan.FromMilliseconds(40));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => cloud.EnumerateAsync(CancellationToken.None, retry: false));
+        Assert.Single(seenTokens);
+        Assert.True(seenTokens[0].IsCancellationRequested);
+        Assert.Empty(_waits);
+
+        using var caller = new CancellationTokenSource(TimeSpan.FromMilliseconds(15));
+        using var slowCloud = new CloudClient(calls, new HttpClient(new SteamOnlyHandler(new RecordingTransport(), CloudStorageAccess.Download)),
+            new HttpClient(new SteamOnlyHandler(new RecordingTransport(), CloudStorageAccess.Upload)),
+            new NullLogger(), (pause, _) => { _waits.Add(pause); return Task.CompletedTask; }, singleCheckTimeout: TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => slowCloud.EnumerateAsync(caller.Token, retry: false));
+    }
+
+    [Fact]
     public async Task DownloadRejectsEncryptedAndExplicitlyDeletedFilesWithClearErrors()
     {
         _steam.Answer<CCloud_ClientFileDownload_Request>(request => request.filename == "enc.save"
@@ -366,13 +402,25 @@ public sealed class CloudClientUploadTests : IDisposable
 
         public List<T> All<T>(string method) => _sent.Where(call => call.Method == method).Select(call => (T)call.Request).ToList();
 
-        public Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request)
+        public Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request, CancellationToken cancellationToken = default)
             where TRequest : IExtensible, new()
             where TResult : IExtensible, new()
         {
             _sent.Add((method, request));
             try { return Task.FromResult((TResult)_answers[typeof(TRequest)](request)); }
             catch (Exception error) { return Task.FromException<TResult>(error); }
+        }
+    }
+
+    private sealed class BlockingCloud(List<CancellationToken> seenTokens) : ICloudCalls
+    {
+        public async Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request, CancellationToken cancellationToken = default)
+            where TRequest : IExtensible, new()
+            where TResult : IExtensible, new()
+        {
+            seenTokens.Add(cancellationToken);
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new TResult();
         }
     }
 

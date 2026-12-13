@@ -238,6 +238,15 @@ def hot_reload(facts: Facts) -> list[str]:
         called = library.functions_called(facts.data, facts.symbols, function)
         if library.UPDATABLE_CHECK in called or called.count(library.UPDATABLE_SHIM) != len(offsets):
             checks_left.append(function)
+    optimized = subprocess.run(
+        [str(TOOL), "check-optimized", *map(str, sorted(PUBLISH.glob("*.dll")))],
+        capture_output=True, text=True, env=os.environ | {"DOTNET_ROOT": str(ROOT / "tools/ios-dotnet")},
+    )
+    unoptimized = (
+        [line for line in (optimized.stdout + optimized.stderr).splitlines() if line] or ["optimization check failed"]
+        if optimized.returncode
+        else []
+    )
     return report(
         None if "_hot_reload_apply_changes" in facts.symbols.code else "the hot reload component is not linked",
         f"the hot reload stub is linked ({stubs[0]})" if stubs else None,
@@ -247,6 +256,7 @@ def hot_reload(facts: Facts) -> list[str]:
         None if struct.unpack_from("<2I", facts.data, facts.symbols.function(library.REFLECTION_GENERATION)[0]) == library.RETURN_ZERO
         else "reflection objects are dropped at each hot reload update",
         f"assemblies from the data folder cannot take updates in {', '.join(checks_left)}" if checks_left else None,
+        f"embedded assemblies built with optimizations off: {', '.join(unoptimized)}" if unoptimized else None,
     )
 
 
@@ -301,7 +311,7 @@ def loaded_bytes_hash(data) -> str:
 VOICE_FUNCTIONS = (
     "sts2_voice_capture_state", "sts2_voice_request_permission", "sts2_voice_start_capture", "sts2_voice_stop_capture",
     "sts2_voice_capture_status", "sts2_voice_read", "sts2_voice_queued", "sts2_voice_play", "sts2_voice_stop_output",
-    "sts2_voice_route", "sts2_voice_last_error", "sts2_voice_audio_state",
+    "sts2_voice_route", "sts2_voice_last_error",
 )
 
 
@@ -322,11 +332,12 @@ WATCH_FUNCTIONS = (
     "sts2_safe_area_state",
     "sts2_haptic_impact", "sts2_haptic_notify",
     "sts2_appearance_system_is_dark", "sts2_appearance_set_override", "sts2_appearance_override",
+    "sts2_mod_import_pick", "sts2_mod_import_poll", "sts2_mod_import_poll_incoming", "sts2_share_file",
 )
 
 
-def watch_and_gestures(facts: Facts) -> list[str]:
-    """The app exports the GPU watch (native/gpu_watch.mm) and the edge gesture state (native/orientation_guard.mm)."""
+def native_exports(facts: Facts) -> list[str]:
+    """The app exports every native function the managed host looks up by name (NativeExports.Find)."""
     exported = set(run(["nm", "-g", "-U", "-j", str(facts.app / "FullGame")]).split())
     return report(*(f"the app does not export {name}" for name in WATCH_FUNCTIONS if "_" + name not in exported))
 
@@ -370,6 +381,16 @@ def signature(facts: Facts) -> list[str]:
     return report(None if result.returncode == 0 else f"the app's signature is not valid: {result.stderr.strip()}")
 
 
+def unsigned_signing_files(facts: Facts) -> list[str]:
+    problems = []
+    for path in facts.app.rglob("*"):
+        if path.suffix.lower() in (".mobileprovision", ".provisionprofile") or (
+            path.parent == facts.app and path.name in ("_CodeSignature", "CodeResources")
+        ):
+            problems.append(str(path.relative_to(facts.app)))
+    return problems
+
+
 PACK_TARGETS = ROOT / "tools/ios-dotnet/packs/Microsoft.NET.Runtime.LibraryBuilder.Sdk" / PINS["runtime_version"] / "Sdk/AppleBuild.targets"
 CHECKS = [
     ("1 no AOT dedup", workaround_1),
@@ -385,13 +406,13 @@ CHECKS = [
     ("startup mode and full+interp", startup_mode),
     ("pinned runtime, app contents", runtime_and_app),
     ("game assembly hook installed at load", game_assembly_hook),
-    ("hot reload component linked, every thread sees updates, reflection objects kept, mods updatable", hot_reload),
+    ("hot reload component linked, every thread sees updates, reflection objects kept, mods updatable, embedded assemblies optimized", hot_reload),
     ("IgnoresAccessChecksTo covers protected members", access_checks),
     (".NET's name lookup and connects go through the network check", network_check),
     ("texture encoder linked, its internals hidden", texture_encoder),
     ("voice audio exported, microphone purpose set", voice_audio),
     ("FMOD file thread leaves the file's reference count alone", fmod_file_thread),
-    ("GPU watch and edge gestures exported", watch_and_gestures),
+    ("native functions the host looks up exported", native_exports),
     ("library stripped, unused assemblies removed", size_steps),
     ("what the app and the game refer to is present", assemblies_present),
 ]
@@ -400,9 +421,12 @@ CHECKS = [
 def check(app: Path, require_signature: bool = True) -> int:
     """Print one line per check. Return the number of checks that failed."""
     facts = Facts(app)
-    checks = CHECKS + ([("app signature", signature)] if require_signature else [])
+    if require_signature:
+        signing_check = ("app signature", signature)
+    else:
+        signing_check = ("no provisioning profiles or app signature resources", unsigned_signing_files)
     failed = 0
-    for name, function in checks:
+    for name, function in [*CHECKS, signing_check]:
         try:
             problems = function(facts)
         except library.MonoBuildError as error:  # for example a symbol the library should have

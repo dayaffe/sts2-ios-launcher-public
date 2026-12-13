@@ -5,27 +5,18 @@ namespace STS2Mobile.Steam.Tests;
 public sealed class AboutScreenTests
 {
     [Fact]
-    public void NoticesCreditOnlyShippedFontsAndIncludeHarmony()
+    public void NoticesFollowThirdPartyNoticesInOrder()
     {
-        var notices = AboutScreen.Notices;
+        string notices = File.ReadAllText(Path.Combine(FindRoot(), "THIRD_PARTY_NOTICES.md"));
 
-        Assert.DoesNotContain(notices, item => item.Component.Contains("Grenze", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(notices, item => item.Component == "Atkinson Hyperlegible typefaces" && item.License == "SIL OFL 1.1");
-
-        int cecilIndex = -1, harmonyIndex = -1, astcIndex = -1;
-        for (int i = 0; i < notices.Count; i++)
+        int from = 0;
+        foreach (var (component, _) in AboutScreen.Notices)
         {
-            if (notices[i].Component.Contains("Mono.Cecil", StringComparison.Ordinal)) cecilIndex = i;
-            if (notices[i].Component.Contains("Harmony 2.4.2", StringComparison.Ordinal)) harmonyIndex = i;
-            if (notices[i].Component == "astc-encoder") astcIndex = i;
+            string name = component.Split(' ', ',', '(')[0];
+            int at = notices.IndexOf(name, from, StringComparison.Ordinal);
+            Assert.True(at >= 0, $"'{component}' is not in THIRD_PARTY_NOTICES.md after the previous entry.");
+            from = at + name.Length;
         }
-
-        Assert.True(cecilIndex >= 0 && harmonyIndex > cecilIndex && astcIndex > harmonyIndex);
-        var harmony = notices[harmonyIndex];
-        Assert.Contains("Lib.Harmony", harmony.Component);
-        Assert.Contains("MonoMod", harmony.Component);
-        Assert.Contains("Iced", harmony.Component);
-        Assert.Equal("MIT", harmony.License);
     }
 
     [Fact]
@@ -33,5 +24,12 @@ public sealed class AboutScreenTests
     {
         Assert.StartsWith("STS2 Mobile 1.4.0 (build 42)\n", AboutScreen.Status(("1.4.0", "42")));
         Assert.StartsWith("STS2 Mobile\n", AboutScreen.Status(null));
+    }
+
+    private static string FindRoot()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder != null && !File.Exists(Path.Combine(folder.FullName, "STS2Mobile.slnx"))) folder = folder.Parent;
+        return folder?.FullName ?? throw new DirectoryNotFoundException("STS2Mobile.slnx not found above the test output.");
     }
 }

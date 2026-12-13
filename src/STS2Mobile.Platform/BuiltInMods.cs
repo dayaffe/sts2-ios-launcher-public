@@ -20,7 +20,7 @@ public static class BuiltInMods
     private static string? _modsDirectory;
     private static Action<string, Assembly>? _runtimePatchAll;
     private static Action<Assembly> _runtimeLoaded = _ => { };
-    private static string _unwovenRefusal = "code mods must be built into the app on the Mac.";
+    private static string _unwovenRefusal = "imported mods with code are not set up to run for this launch, so only mods built into the app can run.";
     private static readonly string DisabledAnchor = Path.Combine(Path.GetTempPath(), "sts2-mods-disabled-" + Guid.NewGuid().ToString("N"), "app");
 
     public static IReadOnlyCollection<BuiltInMod> All => Catalog.Values;
@@ -186,7 +186,7 @@ public static class BuiltInMods
         if (loaded.LoadedAssembly.Location is { Length: > 0 } file && _runtimePatchAll != null && ModOfFile(file) != null) _runtimeLoaded(loaded.LoadedAssembly);
     }
 
-    // ---- Called from the game's mod loader (src/STS2Mobile.GamePatcher redirects these calls). ----
+    // The game's mod loader calls the methods below: src/STS2Mobile.GamePatcher redirects its calls to them.
 
     /// <summary>
     /// Replaces the executable path in the loader's folder scan. The loader looks for "mods" next to
@@ -216,7 +216,7 @@ public static class BuiltInMods
         if (!ModLaunchSettings.Enabled) return false;
         if (Catalog.ContainsKey(IdFromAssemblyPath(path))) return true;
         if (IsImportedCode(path)) return File.Exists(path);
-        _log($"Mod code at {path} is not loaded: " + (_runtimePatchAll == null ? _unwovenRefusal : "it is not the code of a mod imported in the app."));
+        _log($"Mod code at {path} is not loaded: " + UnloadedCodeReason);
         return false;
     }
 
@@ -230,13 +230,13 @@ public static class BuiltInMods
         string id = IdFromAssemblyPath(path);
         if (Assemblies.TryGetValue(id, out var assembly)) return assembly;
         if (IsImportedCode(path)) return AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path));
-        throw new NotSupportedException($"Mod {id}: code mods must be built into the app on the Mac.");
+        throw new NotSupportedException($"Mod {id}: " + UnloadedCodeReason);
     }
 
     /// <summary>Replaces <c>new Harmony(id)</c> in the game's loader and in woven mods.</summary>
     public static object CreatePatcher(string harmonyId) => harmonyId;
 
-    /// <summary>Replaces <c>Harmony.PatchAll(assembly)</c>: a woven mod's patches are already in the game, so only confirm that.</summary>
+    /// <summary>Replaces <c>Harmony.PatchAll(assembly)</c>: an imported mod's assembly is patched by Harmony when runtime patching is on; a woven mod's patches are already in the game, so only confirm that.</summary>
     public static void PatchAll(object patcher, Assembly assembly)
     {
         if (!ModLaunchSettings.Enabled) throw new InvalidOperationException("Mods are off for this launch.");
@@ -246,8 +246,9 @@ public static class BuiltInMods
             _runtimePatchAll((string)patcher, assembly);
             return;
         }
-        if (mark == null || !Assemblies.TryGetValue(mark.ModId, out var registered) || registered != assembly)
-            throw new NotSupportedException($"{assembly.GetName().Name}: runtime Harmony patching is not available on iOS.");
+        if (mark == null) throw new NotSupportedException($"{assembly.GetName().Name}: {_unwovenRefusal}");
+        if (!Assemblies.TryGetValue(mark.ModId, out var registered) || registered != assembly)
+            throw new NotSupportedException($"{assembly.GetName().Name}: it is marked as mod {mark.ModId}, but it is not the assembly built into the app for that mod.");
         _log($"Mod {mark.ModId} ({patcher}): {mark.Patches} patches are already woven into the game.");
     }
 
@@ -260,6 +261,9 @@ public static class BuiltInMods
         int end = file.IndexOf(Path.DirectorySeparatorChar, folder.Length);
         return end > folder.Length ? file[folder.Length..end] : null;
     }
+
+    private static string UnloadedCodeReason =>
+        _runtimePatchAll == null ? _unwovenRefusal : "it is not the code of a mod imported in the app.";
 
     private static bool IsImportedCode(string path) =>
         _runtimePatchAll != null && ModOfFile(path) is { } id && ImportedHasDll.GetValueOrDefault(id) && IsModFile(path, id, ".dll");

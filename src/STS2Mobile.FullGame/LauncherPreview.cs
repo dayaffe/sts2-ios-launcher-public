@@ -1,3 +1,5 @@
+using System;
+using System.Threading.Tasks;
 using Godot;
 using STS2Mobile.GamePatcher;
 using STS2Mobile.Launcher;
@@ -11,17 +13,17 @@ namespace STS2Mobile.FullGame;
 /// there. Nothing goes to Steam and no file is touched. Names: start, home, home-mods, mods-empty, mods, workshop, workshop-item,
 /// mods-pending, mods-callouts, mods-refused, mods-code, mods-relay, mods-delete, failed, version, version-update, version-stable,
 /// version-offline, switch, notprepared, cloud, cloud-modded, cloud-error, backups, backups-empty, backup-restore, account,
-/// account-signout, settings, settings-custom, tools, tools-confirm, tools-queued, tools-unavailable, about, download, progress,
+/// account-signout, settings, settings-custom, scroll-check, tools, tools-confirm, tools-queued, tools-unavailable, about, download, progress,
 /// prepare, choice, delete, credentials, guard, qr, reopen, downloaded, notdownloaded, cloudgot, deleted, and for the cloud screen
 /// cloudget, cloudsend, cloudsenddry, cloudsent, cloudnotsent, cloudnothing.
 /// </summary>
 public static class LauncherPreview
 {
-    private static readonly LauncherFacts Facts = new(SignedIn: true, AccountName: "player_one", NoGameReason: null, DownloadUnderWay: false, InstalledVersion: "0.114.0",
+    private static readonly LauncherFacts Facts = new(SignedIn: true, AccountName: "player_one", NoGameReason: null, DownloadUnderWay: false, InstalledVersion: "0.115.0",
         InstalledBranch: "Beta", AppVersion: "1.0.0");
-    private static readonly BranchBuild BetaNow = new(GameInstaller.BetaBranch, 26909018, GameProfile.Current.Steam!.Manifest);
+    private static readonly BranchBuild BetaNow = new(GameInstaller.BetaBranch, 27301894, GameProfile.Current.Steam!.Manifest);
     private static readonly BranchBuild StableNow = new(GameInstaller.NormalBranch, 23811903, 8653035385353091849);
-    private static readonly InstalledBuild Beta = new(GameInstaller.BetaBranch, BetaNow.ManifestId, BetaNow.BuildId, "0.114.0", Tested: true);
+    private static readonly InstalledBuild Beta = new(GameInstaller.BetaBranch, BetaNow.ManifestId, BetaNow.BuildId, "0.115.0", Tested: true);
     private static readonly InstalledBuild Stable = new(GameInstaller.NormalBranch, StableNow.ManifestId, StableNow.BuildId, "0.103.2", Tested: false,
         [new PatchOutcome("No mouse cursor", false, false, "MegaCrit.Sts2.Core.Nodes.CommonUi.NCursorManager.UpdateCursor is not in this game version."),
          new PatchOutcome("No LAN play", true, true)]);
@@ -94,7 +96,7 @@ public static class LauncherPreview
             case "mods-pending":
                 view.ShowMods([new("QuickRestart", "Quick Restart", "Prepared for this launch", HasCode: true, Issues:
                         [new("QuickRestart", ModIssueKind.DisabledDependency, "Needs Example library, which is turned off.")]),
-                    new("ExampleLib", "Example library", "Off when the app opens again", On: false, HasCode: true)], true, pending: true, fromWorkshop: true);
+                    new("ExampleLib", "Example library", "Off when the game next starts", On: false, HasCode: true)], true, pending: true, fromWorkshop: true);
                 break;
             case "mods-callouts":
                 view.ShowMods([new("QuickRestart", "Quick Restart", "Prepared for this launch", HasCode: true)], true, pending: false, fromWorkshop: true,
@@ -104,7 +106,7 @@ public static class LauncherPreview
                 break;
             case "mods-refused":
                 view.ShowMods([new("QuickRestart", "Quick Restart", "The manifest could not be read. Import its zip again.", true)], true, pending: false,
-                    "Quick Restart's manifest could not be read.", canGoBack: false);
+                    refusal: "Quick Restart's manifest could not be read.", canGoBack: false);
                 break;
             case "mods-code":
                 view.ShowChoice(ModPackageImport.CodeWarning([("STS2-RitsuLib", ModCodeReach.Network | ModCodeReach.Listens | ModCodeReach.NativeCode
@@ -187,6 +189,10 @@ public static class LauncherPreview
             case "settings":
                 view.ShowSettings(LauncherAppearanceMode.System, PhoneGraphicsSettings.Default, appliedFactor: PhoneGraphicsSettings.Default.ResolutionFactor);
                 break;
+            case "scroll-check":
+                view.ShowSettings(LauncherAppearanceMode.System, PhoneGraphicsSettings.Default, appliedFactor: PhoneGraphicsSettings.Default.ResolutionFactor);
+                RunScrollCheckAsync(view).FireAndForget("Launcher scroll check");
+                break;
             case "settings-custom":
                 view.ShowSettings(
                     LauncherAppearanceMode.Dark,
@@ -259,12 +265,12 @@ public static class LauncherPreview
                 view.ShowEntry(EntryScreen.For(facts with { NoGameReason = noGame, DownloadUnderWay = true }));
                 break;
             case "cloudgot":
-                view.SetNotice(Notice.Success("Saves downloaded", $"Your Steam Cloud saves are on this {device}: 37 files. The saves it had before are kept in a backup."));
+                view.SetNotice(Notice.Success("Saves downloaded", "Downloaded 37 files from Steam Cloud. Previous saves were backed up."));
                 view.ShowEntry(EntryScreen.For(facts));
                 break;
             case "cloudget":
-                view.ShowCloudChoice(PreviewComparison, "Your Steam Cloud has saves for this account: 3 profiles, 251 finished runs, last played 2026-10-30.\n"
-                    + $"Download them and use them on this {device}? The saves on this {device} now are kept in a backup, not deleted.",
+                view.ShowCloudChoice(PreviewComparison, "Steam Cloud holds 3 profiles and 251 finished runs (last played 2026-10-30 21:14).\n"
+                    + $"Download 37 files to this {device}? Your current saves are copied to a backup first.",
                     "Download my Steam Cloud saves", $"Keep the saves on this {device}");
                 break;
             case "cloudsend":
@@ -294,5 +300,78 @@ public static class LauncherPreview
                 view.ShowFatal("No preview called " + name + ".");
                 break;
         }
+    }
+
+    private static async Task RunScrollCheckAsync(LauncherView view)
+    {
+        SceneTree? tree = view.PageContent.GetTree();
+        if (tree == null) return;
+        int presses = 0;
+        view.HapticsToggled += () => presses++;
+        view.AppearanceSelected += _ => presses++;
+        view.StartInPortraitSelected += _ => presses++;
+        view.ScreenFitSelected += _ => presses++;
+        view.BatteryPresetSelected += _ => presses++;
+        view.RenderResolutionSelected += _ => presses++;
+        view.LowerIdleFrameRateToggled += () => presses++;
+        view.CoolDownWhenHotToggled += () => presses++;
+
+        for (int i = 0; i < 6; i++)
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+
+        int stopControls = CountStopControls(view.PageContent);
+        Button? target = FindButtonByText(view.PageContent, SettingsScreen.HapticsButton);
+        int before = view.ScrollPosition;
+        if (target == null)
+        {
+            GD.Print($"Launcher scroll check: stopControls={stopControls} before={before} after={before} presses={presses} status=FAIL (button not found)");
+            return;
+        }
+
+        Transform2D toWindow = tree.Root.GetFinalTransform();
+        Rect2 rect = target.GetGlobalRect();
+        Vector2 startCanvas = rect.Position + rect.Size * 0.5f;
+        Vector2 endCanvas = startCanvas + new Vector2(0f, -320f);
+
+        Input.ParseInputEvent(new InputEventScreenTouch { Index = 0, Pressed = true, Position = toWindow * startCanvas });
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        Vector2 prev = startCanvas;
+        const int steps = 12;
+        for (int s = 1; s <= steps; s++)
+        {
+            Vector2 next = startCanvas.Lerp(endCanvas, (float)s / steps);
+            Vector2 winNext = toWindow * next;
+            Vector2 winPrev = toWindow * prev;
+            Input.ParseInputEvent(new InputEventScreenDrag { Index = 0, Position = winNext, Relative = winNext - winPrev });
+            prev = next;
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        Input.ParseInputEvent(new InputEventScreenTouch { Index = 0, Pressed = false, Position = toWindow * endCanvas });
+        for (int i = 0; i < 6; i++)
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+
+        int after = view.ScrollPosition;
+        string status = stopControls == 0 && after > before + 80 && presses == 0 ? "PASS" : "FAIL";
+        GD.Print($"Launcher scroll check: stopControls={stopControls} before={before} after={after} presses={presses} status={status}");
+    }
+
+    private static int CountStopControls(Node root)
+    {
+        int count = 0;
+        foreach (Node child in root.GetChildren())
+        {
+            if (child is Control ctrl && ctrl.Visible && ctrl.MouseFilter == Control.MouseFilterEnum.Stop)
+                count++;
+            count += CountStopControls(child);
+        }
+        return count;
+    }
+
+    private static Button? FindButtonByText(Node root, string text)
+    {
+        if (root is Button b && b.Visible && b.Text == text) return b;
+        foreach (Node child in root.GetChildren())
+            if (FindButtonByText(child, text) is { } found) return found;
+        return null;
     }
 }

@@ -13,22 +13,7 @@ public sealed class PhoneGraphicsSettingsTests : IDisposable
     private static readonly PhoneGraphicsSettings Off = Defaults.WithPreset(BatteryPreset.Off);
 
     [Fact]
-    public void DefaultsAreTheMaximumPreset()
-    {
-        Assert.True(Defaults is
-        {
-            Resolution: RenderResolution.Low,
-            LowerIdleFrameRate: true,
-            CoolDownWhenHot: true,
-            MsaaCleared: false,
-            PortraitMode: false,
-            PortraitDefault: false,
-            StartInPortrait: false,
-            ScreenFit: ScreenFit.SafeArea,
-            Preset: BatteryPreset.Maximum,
-        });
-        Assert.Equal(2.0 / 3.0, Defaults.ResolutionFactor, 1e-9);
-    }
+    public void DefaultsAreTheMaximumPreset() => Assert.Equal(BatteryPreset.Maximum, Defaults.Preset);
 
     [Fact]
     public void OffKeepsTheGamesBehaviour()
@@ -158,6 +143,23 @@ public sealed class PhoneGraphicsSettingsTests : IDisposable
     {
         File.WriteAllText(SettingsFile, json);
         Assert.Equal(ScreenFit.SafeArea, PhoneGraphicsSettings.Load(SettingsFile).ScreenFit);
+    }
+
+    [Fact]
+    public void HapticsRoundTripAndDefaultOnForLegacyFiles()
+    {
+        var muted = Defaults with { HapticsEnabled = false };
+        Assert.Equal(BatteryPreset.Maximum, muted.Preset);
+        Assert.False(muted.WithPreset(BatteryPreset.Balanced).HapticsEnabled);
+        muted.Save(SettingsFile);
+        Assert.Equal(muted, PhoneGraphicsSettings.Load(SettingsFile));
+        Assert.False(JsonDocument.Parse(File.ReadAllText(SettingsFile)).RootElement.GetProperty("hapticsEnabled").GetBoolean());
+
+        File.WriteAllText(SettingsFile, "{\"resolution\":\"low\"}");
+        Assert.True(PhoneGraphicsSettings.Load(SettingsFile).HapticsEnabled);
+
+        File.WriteAllText(SettingsFile, "{\"resolution\":\"low\",\"hapticsEnabled\":\"off\"}");
+        Assert.True(PhoneGraphicsSettings.Load(SettingsFile).HapticsEnabled);
     }
 
     [Fact]

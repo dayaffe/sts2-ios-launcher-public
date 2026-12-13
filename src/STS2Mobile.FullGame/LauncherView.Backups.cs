@@ -102,7 +102,7 @@ public sealed partial class LauncherView
 
         if (backups.Count == 0)
         {
-            var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Pass };
             card.AddThemeStyleboxOverride("panel", LauncherTheme.CardBox(padX: 36, padY: 36));
             var col = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             col.AddThemeConstantOverride("separation", 14);
@@ -148,7 +148,7 @@ public sealed partial class LauncherView
         _dynamicButtons.Clear();
         ClearChildren(_backupsSection);
 
-        var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Pass };
         card.AddThemeStyleboxOverride("panel", LauncherTheme.CardBox(padX: 34, padY: 30));
         var box = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         box.AddThemeConstantOverride("separation", 18);

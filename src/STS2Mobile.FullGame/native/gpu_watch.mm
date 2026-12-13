@@ -3,7 +3,7 @@
 // 1. The GPU stops taking the game's work. The phone files gpuEvent reports for the game ("BIF0 page fault", "MMU interrupt"),
 //    after which iOS can refuse the process's command buffers: the main loop carries on and nothing new reaches the screen.
 //    Every command buffer the engine makes gets a completion handler here, which
-//    counts the ones that end in an error. When errors keep coming with none completing cleanly for a few seconds while the app is
+//    counts the ones that end in an error. When errors keep coming and none succeeds for a few seconds while the app is
 //    in front, the UIKit screen of native/setup_overlay.mm (drawn by the system, not the engine's queue) says so and offers to
 //    close the app.
 // 2. The main thread stops. FMOD mixes on its own threads, so the music goes on. A background timer sends the main queue a beat a
@@ -12,7 +12,10 @@
 // Both go to Documents/watch.log, written from here and flushed at once, so the lines survive a stalled main thread and a relaunch.
 // The previous launch's log is kept as Documents/full-game-previous.log, and when that launch actually started the game (marked by
 // Documents/game-launch-active) a copy is also kept as Documents/full-game-last-game.log so launcher-only opens do not overwrite it.
-// Neither name begins with "full-game-startup": the engine's log rotation deletes files with that start as old backups.
+// A launch whose picture stopped leaves Documents/picture-stopped, and its log is kept as Documents/full-game-picture-stopped.log,
+// the two before it as full-game-picture-stopped.1.log and .2.log, so the screens they stopped on can be read after any number of
+// later launches.
+// None of these names begins with "full-game-startup": the engine's log rotation deletes files with that start as old backups.
 //
 // STS2_GPU_FAULT_TEST=1 treats every command buffer as failed from 60 s after launch (the main menu is up by then), to see the screen with nobody there.
 #import <Metal/Metal.h>
@@ -79,6 +82,11 @@ static void STS2OpenLogs(void) {
 	if (wasGameLaunch) {
 		[files removeItemAtPath:gameMarker error:nil];
 	}
+	NSString *stoppedMarker = [documents stringByAppendingPathComponent:@"picture-stopped"];
+	BOOL pictureStopped = [files fileExistsAtPath:stoppedMarker];
+	if (pictureStopped) {
+		[files removeItemAtPath:stoppedMarker error:nil];
+	}
 	NSString *kept = @"no game log from the launch before";
 	if ([files fileExistsAtPath:log]) {
 		NSError *error = nil;
@@ -90,6 +98,17 @@ static void STS2OpenLogs(void) {
 				NSError *copyError = nil;
 				if ([files copyItemAtPath:previous toPath:lastGame error:&copyError]) {
 					kept = @"kept the last game launch's log";
+				}
+			}
+			if (pictureStopped) {
+				NSString *stoppedLog = [documents stringByAppendingPathComponent:@"full-game-picture-stopped.log"];
+				NSString *stoppedOlder = [documents stringByAppendingPathComponent:@"full-game-picture-stopped.1.log"];
+				NSString *stoppedOldest = [documents stringByAppendingPathComponent:@"full-game-picture-stopped.2.log"];
+				[files removeItemAtPath:stoppedOldest error:nil];
+				[files moveItemAtPath:stoppedOlder toPath:stoppedOldest error:nil];
+				[files moveItemAtPath:stoppedLog toPath:stoppedOlder error:nil];
+				if ([files copyItemAtPath:previous toPath:stoppedLog error:nil]) {
+					kept = [kept stringByAppendingString:@", and as the log of the launch whose picture stopped"];
 				}
 			}
 		} else {
@@ -110,7 +129,7 @@ static void STS2OpenLogs(void) {
 static void STS2ShowStopped(void) {
 	dispatch_async(dispatch_get_main_queue(), ^{
 		// During setup the warmup's own screen is up: it carries on through a stopped picture and ends in its own Close the
-		// app, so it is left as it is. Taking it over cut a warmup short on the phone (2026-11-14).
+		// app, so leave it alone instead of replacing it and cutting warmup short.
 		if (sts2_overlay_shown()) {
 			STS2WatchLine(@"Picture stopped during setup: its screen is left as it is");
 			return;
@@ -152,6 +171,8 @@ static void STS2Completed(id<MTLCommandBuffer> buffer) {
 	if (since > 0 && now - since >= STS2StoppedAfterSeconds && !gStopped.exchange(true)) {
 		STS2WatchLine([NSString stringWithFormat:@"Picture stopped: %d GPU errors and no clean command buffer for %.1f s", count,
 												 now - since]);
+		NSString *marker = [STS2Documents() stringByAppendingPathComponent:@"picture-stopped"];
+		close(open(marker.fileSystemRepresentation, O_WRONLY | O_CREAT | O_CLOEXEC, 0644));
 		STS2ShowStopped();
 	}
 }

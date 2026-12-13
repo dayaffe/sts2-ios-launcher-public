@@ -21,7 +21,7 @@ internal static class ModLoaderPatches
             patch.Record(scan.FullName, "Look for mods in the app's own mods folder, not inside the read-only app bundle.");
         }),
         new("No Steam Workshop check", true, patch =>
-            patch.Complete(patch.Method(ModManager, "CheckSteamBranchSupport"), "No Steam Workshop query on iOS; Workshop mods are never read.")),
+            patch.Complete(patch.Method(ModManager, "CheckSteamBranchSupport"), "The game's own Steam Workshop query needs Steamworks; Workshop mods come through the launcher's importer.")),
         new("Only manifests the app published", true, patch =>
         {
             var read = patch.Method(ModManager, "ReadModManifest");
@@ -39,7 +39,7 @@ internal static class ModLoaderPatches
         new("Mod code only from the app", true, LoadModsFromTheApp),
         new("Mods screen opens Files", false, patch =>
             patch.Replace(patch.Method("MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen.NModdingScreen", "OnGetModsPressed"),
-                "The Steam Workshop button opens the Files picker for a script-free .pck mod instead (the host checks it before installing).", il =>
+                "The Steam Workshop button opens the Files picker for a mod's .zip; the host checks it and asks before installing a mod with code.", il =>
                 {
                     il.Emit(OpCodes.Call, patch.Adapter("ModImportRequests", "Request"));
                     il.Emit(OpCodes.Ret);

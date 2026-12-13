@@ -22,7 +22,7 @@ class NetworkCheckTests(unittest.TestCase):
             #include <stdlib.h>
             #include <sys/un.h>
 
-            // Names the stub resolves: "steam.test" and "other.test".
+            // Names the stub resolves: "steam.test" and "mirror.test" to the same addresses, and any other to "other".
             static IPAddress steam[] = { { { 10, 0, 0, 1 }, 0, 0 }, { { 0x20, 0x01, 0x0d, 0xb8, [15] = 1 }, 1, 0 } };
             static IPAddress other[] = { { { 10, 0, 0, 2 }, 0, 0 } };
             static char *allowed_name = "";
@@ -30,7 +30,7 @@ class NetworkCheckTests(unittest.TestCase):
             int32_t SystemNative_GetHostEntryForName (const uint8_t *address, int32_t family, HostEntry *entry) {
                 (void)family;
                 printf ("system lookup %s\\n", address);
-                int is_steam = strcmp ((const char *)address, "steam.test") == 0;
+                int is_steam = strcmp ((const char *)address, "steam.test") == 0 || strcmp ((const char *)address, "mirror.test") == 0;
                 entry->IPAddressList = is_steam ? steam : other;
                 entry->IPAddressCount = is_steam ? 2 : 1;
                 return 0;
@@ -42,9 +42,19 @@ class NetworkCheckTests(unittest.TestCase):
             int32_t SystemNative_SendMessage (intptr_t s, MessageHeader *h, int32_t f, int64_t *sent) { (void)s; (void)h; (void)f; (void)sent; return 0; }
             int32_t SystemNative_ConvertErrorPlatformToPal (int32_t error) { return 1000 + error; }
 
+            // Allows the names in allowed_name, separated by commas.
             static int32_t check (const char *host) {
                 printf ("asked %s\\n", host);
-                return strcmp (host, allowed_name) == 0;
+                size_t length = strlen (host);
+                for (const char *at = allowed_name;;) {
+                    const char *end = strchr (at, ',');
+                    size_t part = end ? (size_t)(end - at) : strlen (at);
+                    if (part == length && strncmp (at, host, length) == 0)
+                        return 1;
+                    if (!end)
+                        return 0;
+                    at = end + 1;
+                }
             }
             static int32_t allow_everything (const char *host) { (void)host; return 1; }
 
@@ -76,14 +86,16 @@ class NetworkCheckTests(unittest.TestCase):
                 return sts2_send_message (3, &header, 0, &sent);
             }
 
-            // check <command> ...: install <allowed name>, install-all, lookup <name>, connect, connectx and send <address>,
-            // send-connected, local; prints each outcome.
+            // check <command> ...: install <allowed names>, allow <allowed names> (what the installed check allows from then on),
+            // install-all, lookup <name>, connect, connectx and send <address>, send-connected, local; prints each outcome.
             int main (int argc, char **argv) {
                 for (int i = 1; i < argc; i++) {
                     const char *command = argv[i];
                     if (!strcmp (command, "install")) {
                         allowed_name = argv[++i];
                         printf ("install %d\\n", sts2_network_check_install (check));
+                    } else if (!strcmp (command, "allow")) {
+                        allowed_name = argv[++i];
                     } else if (!strcmp (command, "install-all")) {
                         printf ("install %d\\n", sts2_network_check_install (allow_everything));
                     } else if (!strcmp (command, "lookup")) {
@@ -136,8 +148,20 @@ class NetworkCheckTests(unittest.TestCase):
         lines = self.run_check("install", "steam.test", "lookup", "steam.test", "connect", "10.0.0.1", "connect", "2001:db8::1",
                                "connectx", "10.0.0.1", "connect", "mapped:10.0.0.1", "send", "10.0.0.1")
         self.assertEqual(lines, ["install 1", "asked steam.test", "system lookup steam.test", "lookup steam.test 0",
-                                 "connect 10.0.0.1 0", "connect 2001:db8::1 0", "connectx 10.0.0.1 0", "connect mapped:10.0.0.1 0",
-                                 "send 10.0.0.1 0"])
+                                 "asked steam.test", "connect 10.0.0.1 0", "asked steam.test", "connect 2001:db8::1 0",
+                                 "asked steam.test", "connectx 10.0.0.1 0", "asked steam.test", "connect mapped:10.0.0.1 0",
+                                 "asked steam.test", "send 10.0.0.1 0"])
+
+    def test_the_addresses_of_a_name_the_check_stops_allowing_are_refused(self):
+        lines = self.run_check("install", "steam.test", "lookup", "steam.test", "allow", "", "connect", "10.0.0.1",
+                               "send", "2001:db8::1")
+        self.assertEqual(lines[4:], ["asked steam.test", "asked 10.0.0.1", f"connect 10.0.0.1 {REFUSED_ADDRESS}",
+                                     "asked steam.test", "asked 2001:db8::1", f"send 2001:db8::1 {REFUSED_ADDRESS}"])
+
+    def test_an_address_stays_open_while_another_name_it_was_kept_for_is_allowed(self):
+        lines = self.run_check("install", "steam.test,mirror.test", "lookup", "steam.test", "lookup", "mirror.test",
+                               "allow", "mirror.test", "connect", "10.0.0.1")
+        self.assertEqual(lines[-3:], ["asked steam.test", "asked mirror.test", "connect 10.0.0.1 0"])
 
     def test_an_address_no_allowed_name_gave_is_put_to_the_check_and_refused(self):
         lines = self.run_check("install", "steam.test", "lookup", "steam.test", "connect", "10.0.0.2", "connectx", "2001:db8::2",

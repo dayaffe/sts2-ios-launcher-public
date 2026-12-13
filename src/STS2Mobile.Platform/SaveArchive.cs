@@ -163,16 +163,16 @@ public static class SaveArchive
         using var zip = ZipFile.OpenRead(archivePath);
         var validated = ParseAndValidate(zip, maxEntries, maxBytes);
 
-        var keptSettings = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (string deviceFile in SaveBackupStore.DeviceFiles)
-        {
-            string existing = Path.Combine(savesDir, deviceFile);
-            if (File.Exists(existing)) keptSettings[deviceFile] = File.ReadAllBytes(existing);
-        }
-
         string? safetyBackupId = null;
         int imported = SaveBackupStore.RestoreStagedDirectory(savesDir, staging =>
         {
+            var keptSettings = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (string deviceFile in SaveBackupStore.DeviceFiles)
+            {
+                string? existing = SaveBackupStore.TryGetRealFile(savesDir, deviceFile);
+                if (existing != null) keptSettings[deviceFile] = File.ReadAllBytes(existing);
+            }
+
             string stagingRootWithSep = Path.GetFullPath(staging).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             long actualBytes = 0;
             byte[] buffer = new byte[16 * 1024];
@@ -202,7 +202,7 @@ public static class SaveArchive
             foreach (var (deviceFile, bytes) in keptSettings)
                 File.WriteAllBytes(Path.Combine(staging, deviceFile), bytes);
 
-            // Create the safety backup only after all entries have extracted cleanly into staging,
+            // Create the safety backup only after all entries have extracted into staging without an error,
             // immediately before the atomic swap touches live saves.
             safetyBackupId = new SaveBackupStore(root).CreateSafetyBackup(account, utc, "-before-import");
             return validated.Entries.Count;

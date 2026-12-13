@@ -7,11 +7,35 @@ public readonly record struct MapScrollRange(float Min, float Max);
 
 public readonly record struct GridSlot(float CenterX, float CenterY);
 
-public readonly record struct CardGridColumns(int Columns, float CardScale, float Gap);
+public readonly record struct PortraitRewardLayout(
+    float CardScale,
+    float GapX,
+    float GapY,
+    float BlockCentreY,
+    float AlternativesTopY);
+
+public readonly record struct PortraitShopLayout(
+    float Scale,
+    float RequiredRugHeight,
+    float ContentVisualBottom);
+
+public readonly record struct PortraitGridFooterLayout(
+    float ViewUpgradesBottomMargin,
+    float BottomTextBottomMargin,
+    float BottomTextLeft,
+    float BottomTextRight);
+
+public readonly record struct PortraitRestSiteTwoRowLayout(
+    float Scale,
+    float ContainerWidth,
+    float ContainerHeight,
+    float VisualHeight,
+    IReadOnlyList<GridSlot> Positions);
 
 /// <summary>
-/// Pure layout math for portrait between-fight screens: the Spire Map's scroll range, the 2 x 2 card reward grid,
-/// the 3-column deck grid and the fit scale used to keep desktop panels inside the 1080-wide portrait canvas.
+/// Pure layout math for portrait between-fight screens: the Spire Map's scroll range and centring, the card reward
+/// grid and its scale, the shop's scale and rug, and the fit scale used to keep desktop panels inside the 1080-wide
+/// portrait canvas.
 /// </summary>
 public static class PortraitBetweenMath
 {
@@ -81,21 +105,6 @@ public static class PortraitBetweenMath
     }
 
     /// <summary>
-    /// Columns for a card grid in a given width: as many cards of <paramref name="cardWidth"/> (at
-    /// <paramref name="maxScale"/>) as fit with <paramref name="minGap"/> between them, at least <paramref name="minColumns"/>,
-    /// shrinking the cards when even that many do not fit.
-    /// </summary>
-    public static CardGridColumns GridColumns(float availableWidth, float cardWidth, float minGap, int minColumns, float maxScale)
-    {
-        if (availableWidth <= 0f || cardWidth <= 0f) return new CardGridColumns(Math.Max(minColumns, 1), maxScale, minGap);
-        int columns = Math.Max(minColumns, (int)MathF.Floor((availableWidth + minGap) / (cardWidth * maxScale + minGap)));
-        columns = Math.Max(columns, 1);
-        float scale = Math.Min(maxScale, (availableWidth - (columns - 1) * minGap) / (columns * cardWidth));
-        float gap = columns > 1 ? (availableWidth - columns * cardWidth * scale) / (columns - 1) : 0f;
-        return new CardGridColumns(columns, scale, gap);
-    }
-
-    /// <summary>
     /// Pivot height for a panel the game slides to a fixed <paramref name="openY"/>, so that scaled by <paramref name="scale"/> its
     /// content starting at <paramref name="contentTop"/> (panel-local) shows at <paramref name="visualTop"/> on screen. A control
     /// draws local y at <c>position.y + pivot + (y - pivot) * scale</c>.
@@ -111,5 +120,209 @@ public static class PortraitBetweenMath
     {
         if (contentWidth <= 0f || availableWidth <= 0f) return maxScale;
         return Math.Min(maxScale, availableWidth / contentWidth);
+    }
+
+    /// <summary>
+    /// Computes portrait card reward framing so an enlarged selected card (1.25x hover scale plus outline)
+    /// stays clear of neighboring cards, screen edges, the banner, and the bottom Skip/Choose row, while
+    /// reserving a tooltip band between the cards and Skip/Choose when height allows.
+    /// </summary>
+    public static PortraitRewardLayout ComputePortraitRewardLayout(
+        int count,
+        float canvasWidth,
+        float canvasHeight,
+        float bannerBottom,
+        float safeBottom,
+        float altHeight = 127f,
+        float cardWidth = 300f,
+        float cardHeight = 422f)
+    {
+        int rows = count <= 2 ? 1 : (count + 1) / 2;
+        int cols = count <= 1 ? 1 : 2;
+        float altsTop = RewardAlternativesTop(canvasHeight, safeBottom, altHeight);
+
+        float gapX = cols >= 2 ? 96f : 0f;
+        float gapY = rows >= 2 ? 82f : 0f;
+        float sideMargin = 86f;
+        float topGap = 76f;
+        float bottomGap = 68f;
+
+        float availableHeight = Math.Max(200f, altsTop - bannerBottom);
+        float tipBandReserve = rows >= 2
+            ? Math.Clamp(availableHeight - 920f, 0f, 340f)
+            : Math.Clamp(availableHeight - 700f, 0f, 340f);
+
+        float usableCardsHeight = Math.Max(200f, availableHeight - topGap - bottomGap - tipBandReserve - (rows - 1) * gapY);
+        float maxScaleByHeight = usableCardsHeight / (rows * cardHeight);
+        float maxScaleByWidth = (canvasWidth - 2f * sideMargin - (cols - 1) * gapX) / (cols * cardWidth);
+        float maxScale = count <= 2 ? 1.24f : 0.98f;
+        float cardScale = Math.Clamp(Math.Min(maxScale, Math.Min(maxScaleByHeight, maxScaleByWidth)), 0.55f, maxScale);
+
+        float blockHeight = rows * cardHeight * cardScale + (rows - 1) * gapY;
+        float blockTop = bannerBottom + topGap;
+        float maxBlockTop = Math.Max(blockTop, altsTop - bottomGap - blockHeight);
+        if (rows == 1)
+        {
+            float spare = Math.Max(0f, altsTop - bottomGap - tipBandReserve - blockHeight - blockTop);
+            blockTop = Math.Min(maxBlockTop, blockTop + spare * 0.35f);
+        }
+        else
+        {
+            blockTop = Math.Min(blockTop, maxBlockTop);
+        }
+
+        return new PortraitRewardLayout(cardScale, gapX, gapY, blockTop + blockHeight * 0.5f, altsTop);
+    }
+
+    public static float RewardAlternativesTop(float canvasHeight, float safeBottom, float height) =>
+        canvasHeight - PhoneActionPlacement.BottomSafeLimit(canvasHeight, safeBottom, extraMargin: 36f, minFloor: 144f) - height;
+
+    /// <summary>
+    /// Scales the portrait shop's rows to fill the screen: the rows, prices included, run from <paramref name="visualTop"/> to
+    /// just above <paramref name="safeBottom"/> unless the screen's width stops them first, and the rug under them reaches
+    /// the bottom of the canvas. <paramref name="rowWidth"/>, <paramref name="contentTop"/> and <paramref name="contentHeight"/> are in
+    /// the panel's own units, the rest in canvas units.
+    /// </summary>
+    public static PortraitShopLayout ComputePortraitShopLayout(
+        float canvasWidth,
+        float canvasHeight,
+        float visualTop,
+        float safeBottom,
+        float sideMargin,
+        float rowWidth,
+        float contentTop,
+        float contentHeight,
+        float safeBottomMargin = 16f)
+    {
+        float byWidth = (canvasWidth - 2f * sideMargin) / Math.Max(1f, rowWidth);
+        float byHeight = (safeBottom - safeBottomMargin - visualTop) / Math.Max(1f, contentHeight);
+        float scale = Math.Max(0.5f, Math.Min(byWidth, byHeight));
+        float rugHeight = contentTop + Math.Max(contentHeight, (canvasHeight - visualTop) / scale);
+        return new PortraitShopLayout(scale, rugHeight, visualTop + contentHeight * scale);
+    }
+
+    /// <summary>
+    /// Computes portrait card-grid footer placement so the View Upgrades toggle clears the Home indicator
+    /// without colliding with the Back button above it, and the bottom prompt/count stays legible and
+    /// clear of the Home indicator, View Upgrades, Peek, Back, and Confirm controls.
+    /// </summary>
+    public static PortraitGridFooterLayout ComputePortraitGridFooter(
+        float canvasWidth,
+        float canvasHeight,
+        float safeBottom,
+        bool hasViewUpgrades,
+        bool hasPeek,
+        bool hasLeftButton,
+        bool hasRightButton,
+        float minTarget = 127f)
+    {
+        float bottomInset = Math.Max(0f, canvasHeight - safeBottom);
+        float viewUpgradesBottom = Math.Max(70f, bottomInset + 10f);
+        if (hasViewUpgrades)
+        {
+            float promptBottom = viewUpgradesBottom + minTarget + 16f;
+            float left = hasLeftButton ? 176f : 24f;
+            float right = hasRightButton ? canvasWidth - 176f : canvasWidth - 24f;
+            return new PortraitGridFooterLayout(viewUpgradesBottom, promptBottom, left, Math.Max(left + 200f, right));
+        }
+
+        float bottomTextBottom = Math.Max(64f, bottomInset + 16f);
+        float promptLeft = hasPeek ? 180f : 24f;
+        float promptRight = canvasWidth - 24f;
+        return new PortraitGridFooterLayout(viewUpgradesBottom, bottomTextBottom, promptLeft, Math.Max(promptLeft + 200f, promptRight));
+    }
+
+    /// <summary>
+    /// Extra local height added to the portrait Rewards panel and its mask so 5-6 reward rows show unclipped
+    /// while staying clear of the Proceed button and the Home indicator.
+    /// </summary>
+    public static float ComputePortraitRewardsExtraHeight(
+        float canvasHeight,
+        float safeBottom,
+        float scale = 1.5f,
+        float baseHeight = 640f,
+        float topOffsetFromCentre = -304f,
+        float pivotY = 400f,
+        float proceedReserve = 360f,
+        float maxExtra = 140f)
+    {
+        if (scale <= 0.01f) return 0f;
+        float centreY = canvasHeight * 0.5f;
+        float pivotScreenY = centreY + topOffsetFromCentre + pivotY;
+        float bottomLimit = Math.Min(canvasHeight - proceedReserve, safeBottom - 16f);
+        float maxAllowed = (bottomLimit - pivotScreenY) / scale - (baseHeight - pivotY);
+        return Math.Clamp(maxAllowed, 0f, maxExtra);
+    }
+
+    /// <summary>
+    /// Computes a 2-row Rest Site layout for 4+ choices so buttons stay large and tappable on a 1080-wide canvas
+    /// without shrinking below touch size. Returned positions are top-left corners inside ChoicesContainer.
+    /// </summary>
+    public static PortraitRestSiteTwoRowLayout ComputeRestSiteTwoRowLayout(
+        int count,
+        float canvasWidth,
+        float buttonWidth = 247f,
+        float buttonHeight = 163f,
+        float labelExtra = 32f,
+        float maxScale = 1.25f)
+    {
+        int topCount = (count + 1) / 2;
+        int bottomCount = Math.Max(0, count - topCount);
+        float gapX = topCount <= 2 ? 80f : 56f;
+        float gapY = labelExtra + 28f;
+        float rowWidth = topCount * buttonWidth + Math.Max(0, topCount - 1) * gapX;
+        float scale = Math.Clamp((canvasWidth - 48f) / Math.Max(1f, rowWidth), 0.7f, maxScale);
+        float rowStepY = buttonHeight + gapY;
+        float containerHeight = rowStepY + buttonHeight;
+        float visualHeight = (containerHeight + labelExtra) * scale;
+
+        var positions = new List<GridSlot>(Math.Max(0, count));
+        for (int i = 0; i < topCount; i++)
+            positions.Add(new GridSlot(i * (buttonWidth + gapX), 0f));
+
+        float bottomRowWidth = bottomCount * buttonWidth + Math.Max(0, bottomCount - 1) * gapX;
+        float bottomStartX = (rowWidth - bottomRowWidth) * 0.5f;
+        for (int i = 0; i < bottomCount; i++)
+            positions.Add(new GridSlot(bottomStartX + i * (buttonWidth + gapX), rowStepY));
+
+        return new PortraitRestSiteTwoRowLayout(scale, rowWidth, containerHeight, visualHeight, positions);
+    }
+
+    /// <summary>
+    /// Computes portrait Choose-a-Bundle framing (2-over-1 for 3 packs) so fanned cards stay inside the 1080-wide
+    /// canvas between the lifted banner and Skip button above the Home indicator.
+    /// </summary>
+    public static PortraitRewardLayout ComputePortraitBundleLayout(
+        int count,
+        float canvasWidth,
+        float canvasHeight,
+        float bannerBottom,
+        float safeBottom,
+        float altHeight = 127f,
+        float bundleWidth = 400f,
+        float bundleHeight = 560f)
+    {
+        int rows = count <= 2 ? 1 : (count + 1) / 2;
+        int cols = count <= 1 ? 1 : 2;
+        float bottomPadding = PhoneActionPlacement.BottomSafeLimit(canvasHeight, safeBottom, extraMargin: 36f, minFloor: 144f);
+        float skipTop = canvasHeight - bottomPadding - altHeight;
+
+        float gapX = cols >= 2 ? 64f : 0f;
+        float gapY = rows >= 2 ? 56f : 0f;
+        const float sideMargin = 48f;
+        const float topGap = 36f;
+        const float bottomGap = 40f;
+
+        float availableHeight = Math.Max(300f, skipTop - bannerBottom);
+        float usableHeight = Math.Max(200f, availableHeight - topGap - bottomGap - (rows - 1) * gapY);
+        float byHeight = usableHeight / (rows * bundleHeight);
+        float byWidth = (canvasWidth - 2f * sideMargin - (cols - 1) * gapX) / (cols * bundleWidth);
+        float maxScale = count <= 2 ? 1.15f : 1.08f;
+        float scale = Math.Clamp(Math.Min(maxScale, Math.Min(byHeight, byWidth)), 0.55f, maxScale);
+
+        float blockHeight = rows * bundleHeight * scale + (rows - 1) * gapY;
+        float spare = Math.Max(0f, availableHeight - topGap - bottomGap - blockHeight);
+        float blockTop = bannerBottom + topGap + spare * 0.5f;
+        return new PortraitRewardLayout(scale, gapX, gapY, blockTop + blockHeight * 0.5f, skipTop);
     }
 }

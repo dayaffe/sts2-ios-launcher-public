@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- A mod built as a desktop mod is, for the simulator check that mods run with Harmony itself: its DLL and manifest are
-       copied unchanged into the app's mods folder. Its targets are named, so it builds
-       with no game file. -->
+  <!-- A mod built as desktop mods are, to check on the simulator that imported mods run with Harmony itself ("Test mods"
+       in BUILDING.md): its DLL and manifest are zipped unchanged. It names its game targets as strings, so it builds with no
+       game file. -->
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
     <AssemblyName>HarmonyCheck</AssemblyName>

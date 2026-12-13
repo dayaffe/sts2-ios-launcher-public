@@ -12,8 +12,6 @@ public static class ModSignIn
         + "on your Steam sign-in: then no mod can use the sign-in without you seeing the prompt. Turn the lock on and play?";
     public const string LockConfirm = "Turn on the lock and play";
     public const string LockCancel = "Cancel";
-    public const string NoPasscode = "This iPhone has no passcode, so your Steam sign-in cannot be locked and a code mod can read it without a prompt. "
-        + "Set a passcode in Settings to lock it.";
 
     public static string NoPasscodeFor(string device = "iPhone") =>
         $"This {device} has no passcode, so your Steam sign-in cannot be locked and a code mod can read it without a prompt. "

@@ -8,8 +8,8 @@ using STS2Mobile.Platform;
 namespace STS2Mobile.FullGame;
 
 /// <summary>
-/// Mods screen: master iOS toggle switch, pending-changes banner, structured mod cards with inline
-/// toggle switches, type pills, dependency fix actions, and pinned import/Workshop dock actions.
+/// Mods screen: the mods switch, the pending-changes notice, a card per mod with its switch, type and dependency fix,
+/// and the import and Workshop actions in the dock.
 /// </summary>
 public sealed partial class LauncherView
 {
@@ -38,23 +38,23 @@ public sealed partial class LauncherView
         return [_modsSection, _modApply, _modImport];
     }
 
+    /// <param name="reopenToApply">Play cannot prepare the pending changes, so Apply changes closes the app for them.</param>
     /// <param name="lastStartStopped">Why the last start with mods did not reach the main menu, when it did not.</param>
     /// <param name="lastStartRefused">Connections the app refused at the last start that no mod is named for.</param>
     /// <param name="canShareLog">The game's log from the launch before can be shared.</param>
     /// <param name="signInNote">What a code mod can do with the Steam sign-in on this device, when that needs saying.</param>
     /// <param name="preserveScroll">Scroll offset to keep across in-place toggle or dependency rebuilds.</param>
-    public void ShowMods(IReadOnlyList<ModLibraryItem> mods, bool enabled, bool pending, string? refusal = null, bool canGoBack = true, bool fromWorkshop = false,
+    public void ShowMods(IReadOnlyList<ModLibraryItem> mods, bool enabled, bool pending, bool reopenToApply = false, string? refusal = null, bool canGoBack = true, bool fromWorkshop = false,
         string? lastStartStopped = null, string? lastStartRefused = null, bool canShareLog = false, string? signInNote = null, int? preserveScroll = null)
     {
         _dynamicButtons.Clear();
         ClearChildren(_modsSection);
 
-        // Master Mods toggle card
-        var masterGroup = LauncherControls.Section("Mod loader", out var masterRows,
+        var modLoaderGroup = LauncherControls.Section("Mod loader", out var modLoaderRows,
             enabled
                 ? "Mods are enabled. With mods on, the game plays from a separate modded saves folder."
                 : "Mods are disabled. Your imported mods stay saved here for later.");
-        var masterToggle = LauncherControls.MakeToggleRow(
+        var modLoaderToggle = LauncherControls.MakeToggleRow(
             enabled ? "Turn mods off" : "Turn mods on",
             "Enable mods",
             enabled ? "Active on launch" : "Start unmodded",
@@ -63,11 +63,10 @@ public sealed partial class LauncherView
             enabled ? LauncherTheme.Success : LauncherTheme.NeutralWell,
             LauncherTheme.OnAccent,
             () => ModsToggleRequested?.Invoke(), out var masterBtn);
-        masterRows.AddChild(masterToggle);
+        modLoaderRows.AddChild(modLoaderToggle);
         _dynamicButtons.Add(masterBtn);
-        _modsSection.AddChild(masterGroup);
+        _modsSection.AddChild(modLoaderGroup);
 
-        // Borderless semantic callout banners (errors and actionable notices only)
         if (refusal != null)
         {
             _modsSection.AddChild(LauncherControls.MakeCalloutCard(
@@ -79,7 +78,9 @@ public sealed partial class LauncherView
         {
             _modsSection.AddChild(LauncherControls.MakeCalloutCard(
                 "Changes pending",
-                "Changes are saved. Press Apply changes below when ready: the app closes and your updates take effect on reopen.",
+                reopenToApply
+                    ? "Changes are saved. Apply changes below asks you to close the app; they take effect when you open it again."
+                    : "Changes are saved. They take effect when you press Play.",
                 LauncherIconKind.Refresh, LauncherTheme.AccentFill, LauncherTheme.Accent));
         }
 
@@ -133,10 +134,9 @@ public sealed partial class LauncherView
         }
         _modsSection.AddChild(sourcesGroup);
 
-        // Installed mods section
         if (mods.Count == 0)
         {
-            var emptyCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            var emptyCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Pass };
             emptyCard.AddThemeStyleboxOverride("panel", LauncherTheme.CardBox(padX: 34, padY: 32));
             var col = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             col.AddThemeConstantOverride("separation", 10);
@@ -174,13 +174,13 @@ public sealed partial class LauncherView
             _modsSection.AddChild(problemsGroup);
         }
 
-        _modImport.ThemeTypeVariation = pending ? "Button" : LauncherTheme.PrimaryButton;
+        _modImport.ThemeTypeVariation = pending && reopenToApply ? "Button" : LauncherTheme.PrimaryButton;
         var visible = new List<Control> { _modsSection, _modImport };
-        if (pending) visible.Insert(1, _modApply);
+        if (pending && reopenToApply) visible.Insert(1, _modApply);
         if (canGoBack) visible.Add(_back);
 
         string status = refusal != null ? "Mods could not be prepared."
-            : pending ? "Mod changes pending reopen."
+            : pending ? (reopenToApply ? "Mod changes pending reopen." : "Mod changes apply at Play.")
             : mods.Count == 0 ? "No mods imported."
             : enabled ? "Mods are on." : "Mods are off.";
         if (!_refreshingTheme)
@@ -192,7 +192,7 @@ public sealed partial class LauncherView
             if (signInNote != null) GD.Print("Mods sign-in: ", signInNote);
         }
         Show(null, "", form: false, navTitle: "Mods", visible: visible.ToArray(), logOverride: status, preserveScroll: preserveScroll);
-        _lastDynamicRebuild = () => ShowMods(mods, enabled, pending, refusal, canGoBack, fromWorkshop, lastStartStopped, lastStartRefused, canShareLog, signInNote);
+        _lastDynamicRebuild = () => ShowMods(mods, enabled, pending, reopenToApply, refusal, canGoBack, fromWorkshop, lastStartStopped, lastStartRefused, canShareLog, signInNote);
     }
 
     private const string OffInGameText = "Off in the game's Settings > Mods, so the game skips it. Turn it on there to load it.";
@@ -276,7 +276,7 @@ public sealed partial class LauncherView
             col.AddChild(issueLbl);
         }
 
-        // Keep dependency-fix action prominent and spatially separated from destructive deletion; show display names while preserving STS2_AUTO_TAP ids.
+        // The button shows the mod's display name, while its Text stays the id that STS2_AUTO_TAP presses.
         bool hasDependencyFix = mod.Issues.Any(issue => issue.Kind == ModIssueKind.DisabledDependency);
         if (hasDependencyFix)
         {

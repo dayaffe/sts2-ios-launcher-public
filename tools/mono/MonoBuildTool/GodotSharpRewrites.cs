@@ -35,16 +35,16 @@ public static class GodotSharpRewrites
     }
 
     // Workaround 7. In Mono's mixed mode the interpreter's ldftn yields an InterpMethod*, not code, and the
-    // interpreter never runs AOT code for generic instances. So Callable.From<T>(action), called from the
-    // interpreted game, handed Godot an interpreter pointer as the trampoline, and the AOT compiled
-    // DelegateUtils.InvokeWithVariantArgs crashed calling it. After this rewrite every generic From registers
+    // interpreter never runs AOT code for generic instances. So, unrewritten, Callable.From<T>(action) called from
+    // the interpreted game would hand Godot an interpreter pointer as the trampoline, and the AOT compiled
+    // DelegateUtils.InvokeWithVariantArgs would crash calling it. After this rewrite every generic From registers
     // a delegate to its generic trampoline (Mono converts delegates between the two worlds) and passes Godot
     // one non-generic trampoline, Dispatch, whose address comes from AOT code. The Callable still holds the
     // caller's own delegate, so Callable equality is unchanged.
     //
     // Workaround 10. Once the interpreter tiers a hot game method up, it inlines small callees, AOT ones
-    // included. An inlined non-generic Callable.From or CreateWithUnsafeTrampoline then handled the function
-    // pointer inside the interpreter, and Godot later jumped to a non-code address. So every GodotSharp
+    // included. An inlined non-generic Callable.From or CreateWithUnsafeTrampoline would handle the function
+    // pointer inside the interpreter, and Godot would later jump to a non-code address. So every GodotSharp
     // method that creates, takes or calls a function pointer is marked NoInlining.
     public static string RewriteCallables(string input, string output)
     {

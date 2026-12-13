@@ -26,7 +26,7 @@ public sealed partial class LauncherView
         _cloudSection.AddThemeConstantOverride("separation", 28);
         page.AddChild(_cloudSection);
 
-        _cloudTable = new PanelContainer { Visible = false, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _cloudTable = new PanelContainer { Visible = false, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Pass };
         _cloudTable.AddThemeStyleboxOverride("panel", LauncherTheme.CardBox(padX: 32, padY: 28));
         var box = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         box.AddThemeConstantOverride("separation", 18);
@@ -56,8 +56,7 @@ public sealed partial class LauncherView
         bool showModdedPicker = modsEnabled || summary.Modded.Files > 0;
         var active = selectedSet == SaveSetKind.Modded ? summary.Modded : summary.Standard;
 
-        // Local saves overview card
-        var localCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var localCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Pass };
         localCard.AddThemeStyleboxOverride("panel", LauncherTheme.CardBox(padX: 32, padY: 28));
         var localBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         localBox.AddThemeConstantOverride("separation", 20);
@@ -108,7 +107,6 @@ public sealed partial class LauncherView
         localCard.AddChild(localBox);
         _cloudSection.AddChild(localCard);
 
-        // Contextual guidance note below the local saves card for modded save sets.
         if (summary.ModdedIsNewer && selectedSet == SaveSetKind.Standard)
         {
             _cloudSection.AddChild(LauncherControls.FooterNote(
@@ -120,7 +118,6 @@ public sealed partial class LauncherView
                 "Send will compare and upload your Modded profile saves (mod config files are excluded). Get always updates both Standard and Modded profiles."));
         }
 
-        // Steam Cloud sync actions group
         string footer = "Nothing syncs on its own. Every Get or Send compares files first and backs up anything replaced."
             + (CloudSaveSendFlow.DryRun ? "\n" + CloudSaveSendFlow.DryRunLine : "");
         var syncGroup = LauncherControls.Section("Steam Cloud sync", out var syncRows, footer);
@@ -147,7 +144,6 @@ public sealed partial class LauncherView
         _dynamicButtons.Add(sendBtn);
         _cloudSection.AddChild(syncGroup);
 
-        // Recovery group
         var recoveryGroup = LauncherControls.Section("Recovery", out var recRows);
         var backupsRow = LauncherControls.MakeGroupedRow(
             BackupsButtonLabel,
@@ -182,7 +178,6 @@ public sealed partial class LauncherView
         ClearChildren(_cloudTableRows);
         string deviceTitle = "This " + LauncherTheme.DeviceNoun();
 
-        // Header row
         _cloudTableRows.AddChild(ComparisonRow("", deviceTitle, "Steam Cloud", isHeader: true, LauncherTheme.Ink, LauncherTheme.Ink));
         _cloudTableRows.AddChild(LauncherControls.InsetDivider(0));
 

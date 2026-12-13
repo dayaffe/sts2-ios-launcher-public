@@ -22,7 +22,7 @@ public enum LobbyChange
     MemberLeft,
 }
 
-/// <summary>Something that happened in a lobby we are in.</summary>
+/// <summary>Something that happened in a lobby the signed-in account is in.</summary>
 public readonly record struct LobbyUpdate(LobbyChange Change, ulong Lobby, ulong Member, byte[]? Data = null);
 
 /// <summary>One search result: the lobby, its member count and its data values.</summary>
@@ -36,7 +36,7 @@ public interface ISteamLobbies
 {
     ulong LocalId { get; }
 
-    /// <summary>Chat and membership changes in lobbies we are in. Raised on Steam's threads.</summary>
+    /// <summary>Chat and membership changes in lobbies the signed-in account is in. Raised on Steam's threads.</summary>
     event Action<LobbyUpdate>? Changed;
 
     Task<ulong?> CreateAsync(int type, int maxMembers, CancellationToken ct);
@@ -64,7 +64,7 @@ public interface ISteamLobbies
 
     bool SendChat(ulong lobby, byte[] data, int length, ulong target);
 
-    /// <summary>The Steam name of a member of a lobby we are in, or null.</summary>
+    /// <summary>The Steam name of a member of a lobby the signed-in account is in, or null.</summary>
     string? MemberName(ulong member);
 
     /// <summary>True when the signed-in account has blocked the player in Steam (an "Ignored" entry in the friends list Steam sends at sign-in).</summary>

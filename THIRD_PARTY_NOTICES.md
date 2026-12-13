@@ -1,8 +1,6 @@
 # Third-party components
 
-The game itself is not included, and the build reads no game file. The app holds none of the game: it downloads the game from Steam after the player signs in. Game code, assets, trademarks, and bundled components retain their respective ownership and terms.
-
-This repository's own code is under the MIT license in `LICENSE`. The parts below keep their own licenses.
+The game itself is not included, and the build uses no game file. The app holds none of the game: it downloads the game from Steam after the player signs in. Game code, assets, trademarks, and bundled components retain their respective ownership and terms.
 
 ## Source included here
 
@@ -12,7 +10,7 @@ The Steam service code retains its upstream MIT notice in `src/STS2Mobile.Steam/
 
 The app runs on the Mono runtime from .NET 10. The build compiles the .NET code ahead of time and embeds it, with the runtime, in one framework. The app's own files are the engine executable (`FullGame`), three frameworks, a small main pack of the host's files (`FullGame.pck`), a placeholder icon and the usual iOS metadata. It holds no separate `.dll` files.
 
-The app is built either by each person on their own Mac or by this repository's GitHub Actions workflow, which publishes the unsigned IPA as a release for people with no Mac. The components below are compiled or linked into either build. The notice files are in the downloaded inputs, at the paths given (all ignored by git). Whether the terms of the FMOD, Spine and SteamKit2 components are met by a published IPA is still being checked.
+The app is built either by each person on their own Mac or by this repository's GitHub Actions workflow, which publishes the unsigned IPA as a release for people with no Mac. The components below are compiled or linked into either build. The notice files are in the downloaded inputs, at the paths given (all ignored by git). Whether a published IPA meets the terms of the FMOD, Spine and SteamKit2 components has not been settled.
 
 In the main pack (`FullGame.pck`), the launcher's typefaces, each under the SIL Open Font License 1.1, with its license text beside it in the pack and in `src/STS2Mobile.FullGame/fonts/` (tracked, from Google Fonts' repository):
 
@@ -25,7 +23,7 @@ In `Frameworks/STS2Mobile.FullGame.framework` (the .NET code, the Mono runtime a
 - .NET native libraries from the same pack (`libSystem.Native`, `libSystem.Globalization.Native`, `libSystem.IO.Compression.Native`, `libSystem.Net.Security.Native`, `libSystem.Security.Cryptography.Native.Apple`) and Brotli (`libbrotlicommon`, `libbrotlidec`, `libbrotlienc`): MIT. The pack's third-party notices cover the code these include, such as zlib-ng and Brotli.
   - Notices: `tools/ios-dotnet/packs/Microsoft.NETCore.App.Runtime.Mono.ios-arm64/10.0.12/LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` beside it.
 - GodotSharp 4.5.1 (NuGet): MIT (Godot Engine contributors). The build rewrites the package's `GodotSharp.dll` before compiling it (`tools/mono/build_mono.py`).
-- SteamKit2 3.4.0 (NuGet): LGPL-2.1-only (Ryan Stecker and the SteamRE team). The package's full license text is `license.txt`.
+- SteamKit2 3.4.0 (NuGet): LGPL-2.1-only, as the package's metadata declares (Ryan Stecker and the SteamRE team). The package's `license.txt` is the LGPL notice, not the full license text, which is at https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html.
 - protobuf-net and protobuf-net.Core 3.4.29 (NuGet, SteamKit2 dependencies): Apache-2.0.
 - ZstdSharp.Port 0.8.7 (NuGet, SteamKit2 dependency): MIT.
 - System.IO.Hashing 10.0.1 (NuGet, SteamKit2 dependency): MIT, with its own `THIRD-PARTY-NOTICES.TXT`.
@@ -54,6 +52,14 @@ In `Frameworks/libspine_godot.ios.template_release.framework`:
 - Spine runtime for Godot (spine-godot 4.2, built for Godot 4.5.1): the Spine Runtimes License from Esoteric Software. The archive does not include the license text; `vendor/spine/4.2-godot4.5.1/manifest.json` records its address.
 
 Preparation metadata embedded in STS2Mobile.GamePatcher: Lib.Harmony.Ref 2.4.2 (MIT, Andreas Pardeike), and Microsoft.NETCore.App.Ref 9.0.20 (MIT, Microsoft and contributors). These reference assemblies let Cecil read mod attributes on the phone; they are data and are never loaded as executable assemblies. Harmony's reference package license is embedded as `metadata/Harmony.LICENSE`, and the .NET reference package license and notices are embedded as `metadata/Framework.LICENSE` and `metadata/Framework.NOTICES`; package notices are under `.tools/nuget/packages/lib.harmony.ref/2.4.2/LICENSE` and `.tools/nuget/packages/microsoft.netcore.app.ref/9.0.20/`.
+
+## License terms to note
+
+These are facts, not legal conclusions:
+
+- SteamKit2 is under LGPL-2.1-only and is compiled ahead of time and linked into the app's framework with the rest of the .NET code.
+- The FMOD Engine libraries and the Spine runtime are under their publishers' own licenses, not open source licenses, and the downloaded archives carry neither license text.
+- Whether a build that each person makes from source for their own device meets these terms has not been settled.
 
 ## Downloaded build dependencies
 

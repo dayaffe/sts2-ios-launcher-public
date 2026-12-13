@@ -13,14 +13,18 @@ fi
 mkdir -p .tools/cache .tools/uv .work/logs
 uv_archive=.tools/cache/uv-0.9.7-aarch64-apple-darwin.tar.gz
 uv_hash=35572b9619fc14d67fc1cd72582c3cfc5c9c66d97f310192e04f26fb3fe96005
+uv_hash_matches() { [[ "$(shasum -a 256 "$1" | cut -d ' ' -f 1)" == "$uv_hash" ]]; }
 if [[ ! -f "$uv_archive" ]]; then
     curl --fail --location --retry 3 --proto '=https' --tlsv1.2 \
         https://github.com/astral-sh/uv/releases/download/0.9.7/uv-aarch64-apple-darwin.tar.gz \
         --output "$uv_archive.partial"
+    if ! uv_hash_matches "$uv_archive.partial"; then
+        rm -f "$uv_archive.partial"
+        echo 'The downloaded Python bootstrap archive does not match its checksum. Retry setup.' >&2
+        exit 1
+    fi
     mv "$uv_archive.partial" "$uv_archive"
-fi
-actual_hash="$(shasum -a 256 "$uv_archive" | cut -d ' ' -f 1)"
-if [[ "$actual_hash" != "$uv_hash" ]]; then
+elif ! uv_hash_matches "$uv_archive"; then
     echo 'Python bootstrap archive checksum mismatch. Remove .tools/cache/uv-0.9.7-aarch64-apple-darwin.tar.gz and retry.' >&2
     exit 1
 fi

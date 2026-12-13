@@ -8,7 +8,7 @@ internal interface ICloudCalls
 {
     uint CellId => 0;
 
-    Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request)
+    Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request, CancellationToken cancellationToken = default)
         where TRequest : IExtensible, new()
         where TResult : IExtensible, new();
 }
@@ -18,7 +18,7 @@ internal sealed class ConnectionCloudCalls(SteamConnection connection) : ICloudC
 {
     public uint CellId => connection.Client.CellID ?? 0;
 
-    public Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request)
+    public Task<TResult> SendAsync<TRequest, TResult>(string method, TRequest request, CancellationToken cancellationToken = default)
         where TRequest : IExtensible, new()
-        where TResult : IExtensible, new() => connection.SendCloudAsync<TRequest, TResult>(method, request);
+        where TResult : IExtensible, new() => connection.SendCloudAsync<TRequest, TResult>(method, request, cancellationToken);
 }

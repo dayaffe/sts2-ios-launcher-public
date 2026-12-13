@@ -30,7 +30,6 @@ public partial class Launcher
     // The open item and the items it needs, the item last; null while the list shows.
     private IReadOnlyList<WorkshopItem>? _workshopItem;
     private WorkshopDownloadPlan? _workshopPlan;
-    private bool _onWorkshop;
 
     private void WireWorkshop()
     {
@@ -54,7 +53,7 @@ public partial class Launcher
             _workshopAttempt.Cancel();
             return true;
         }
-        if (!_onWorkshop) return false;
+        if (_subScreen != SubScreen.Workshop) return false;
         _view.SetNotice(null);
         if (_workshopItem != null) ShowWorkshop();
         else ShowMods();
@@ -63,7 +62,7 @@ public partial class Launcher
 
     private void ShowWorkshop()
     {
-        _onWorkshop = true;
+        EnterSubScreen(SubScreen.Workshop);
         _workshopItem = null;
         var here = WorkshopItemsHere();
         _view.ShowWorkshop(_workshopStatus, _workshopResults.Select(item => new WorkshopRow(item.Id, item.Title, RowLine(item, here), item.Problem != null)).ToList());
@@ -77,7 +76,7 @@ public partial class Launcher
             ShowWorkshop();
             return;
         }
-        _onWorkshop = true;
+        EnterSubScreen(SubScreen.Workshop);
         var item = _workshopItem[^1];
         var records = ModSelectionSettings.Read(LauncherFolder).Workshop;
         var here = records.Values.Select(record => record.Item).ToHashSet();
@@ -309,7 +308,7 @@ public partial class Launcher
             }
             if (finished == downloads.Count)
                 _view.SetNotice(Notice.Success(downloads.All(download => here.Contains(download.Item.Id)) ? "Mods updated" : added.Count == 1 ? "Mod added" : "Mods added",
-                    string.Join(", ", added) + (added.Count == 1 ? " is" : " are") + " ready for the next launch."));
+                    string.Join(", ", added) + (added.Count == 1 ? " is" : " are") + " installed. The Mods screen shows when the change applies."));
             if (code) await CheckModsAsync();
         }
         finally { _modInstalling = false; }

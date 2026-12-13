@@ -20,6 +20,7 @@ public partial class Launcher
         _view.AppearanceSelected += SetAppearance;
         _view.StartInPortraitSelected += startInPortrait => UpdateGraphics(s => SettingsScreen.WithStartInPortrait(s, startInPortrait));
         _view.ScreenFitSelected += fit => UpdateGraphics(s => s with { ScreenFit = fit });
+        _view.HapticsToggled += () => UpdateGraphics(s => s with { HapticsEnabled = !s.HapticsEnabled });
         _view.BatteryPresetSelected += index => UpdateGraphics(s => SettingsScreen.WithBatteryPresetIndex(s, index));
         _view.RenderResolutionSelected += index => UpdateGraphics(s => SettingsScreen.WithResolutionIndex(s, index));
         _view.LowerIdleFrameRateToggled += () => UpdateGraphics(s => s with { LowerIdleFrameRate = !s.LowerIdleFrameRate });

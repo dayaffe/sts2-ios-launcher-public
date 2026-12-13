@@ -183,6 +183,126 @@ public sealed class SaveBackupStoreTests : IDisposable
     }
 
     [Fact]
+    public void ModdedSyncBackupIsIsolatedPerAccountAndUnscopedModdedFoldersAreHidden()
+    {
+        string backup = _imports.CopySyncedToModded(Account, new DateTime(2026, 11, 3, 1, 0, 0, DateTimeKind.Utc))!;
+        string backupId = Path.GetFileName(backup);
+        Put("save-backups/20261103T020000Z-modded/profile1/saves/progress.save", "unscoped legacy modded");
+
+        var own = _backups.List(Account);
+        Assert.Single(own);
+        Assert.Equal(backupId, own[0].Id);
+        Assert.Equal(SaveBackupKind.BeforeModdedSync, own[0].Kind);
+        Assert.True(own[0].HasModded);
+
+        Assert.Empty(_backups.List(OtherAccount));
+        Assert.Throws<FileNotFoundException>(() => _backups.Restore(OtherAccount, backupId, new DateTime(2026, 11, 3, 3, 0, 0, DateTimeKind.Utc)));
+        Assert.Throws<FileNotFoundException>(() => _backups.Restore(Account, "20261103T020000Z-modded", new DateTime(2026, 11, 3, 3, 0, 0, DateTimeKind.Utc)));
+        Assert.False(Directory.Exists(Path.Combine(_sandbox, $"steam/{OtherAccount}")));
+    }
+
+    [Fact]
+    public void ManifestLessOtherAndCloudGetBackupsAreHiddenAndNestedOtherRestoresCorrectRoot()
+    {
+        Put("save-backups/20261105T100000Z-custom/profile1/saves/progress.save", "unscoped other");
+        Put("save-backups/20261105T110000Z/profile1/saves/progress.save", "manifestless cloud get");
+        Put($"save-backups/20261105T120000Z-custom/steam/{OtherAccount}/profile1/saves/progress.save", "other account nested");
+        Put($"save-backups/20261105T130000Z-custom/steam/{Account}/profile1/saves/progress.save", "own nested other");
+
+        _imports.Stage(Account, [Save("profile1/saves/progress.save", "cloud downloaded")], "test", new DateTime(2026, 11, 5, 14, 0, 0, DateTimeKind.Utc));
+        string cloudGetBackup = _imports.Apply(_imports.FindPending(Account)!, new DateTime(2026, 11, 5, 14, 0, 1, DateTimeKind.Utc));
+        string cloudGetId = Path.GetFileName(cloudGetBackup);
+
+        var ownIds = _backups.List(Account).Select(entry => entry.Id).ToArray();
+        Assert.Equal([cloudGetId, "20261105T130000Z-custom"], ownIds);
+        var otherIds = _backups.List(OtherAccount).Select(entry => entry.Id).ToArray();
+        Assert.Equal(["20261105T120000Z-custom"], otherIds);
+
+        Assert.Throws<FileNotFoundException>(() => _backups.Restore(Account, "20261105T100000Z-custom", DateTime.UtcNow));
+        Assert.Throws<FileNotFoundException>(() => _backups.Restore(Account, "20261105T110000Z", DateTime.UtcNow));
+        Assert.Throws<FileNotFoundException>(() => _backups.Restore(Account, "20261105T120000Z-custom", DateTime.UtcNow));
+        Assert.Throws<FileNotFoundException>(() => _backups.Restore(OtherAccount, cloudGetId, DateTime.UtcNow));
+
+        _backups.Restore(Account, "20261105T130000Z-custom", new DateTime(2026, 11, 5, 15, 0, 0, DateTimeKind.Utc));
+        Assert.Equal("own nested other", Read($"steam/{Account}/profile1/saves/progress.save"));
+        Assert.False(Directory.Exists(Path.Combine(_sandbox, $"steam/{Account}/steam")));
+    }
+
+    [Fact]
+    public void RestoreStagedDirectoryRecoversRestorePreviousWhenLiveTargetIsAbsent()
+    {
+        string target = Path.Combine(_sandbox, "steam", Account);
+        Directory.Move(target, target + ".restore-previous");
+
+        Assert.Throws<IOException>(() => SaveBackupStore.RestoreStagedDirectory(target, _ => throw new IOException("staging failed")));
+
+        Assert.True(Directory.Exists(target));
+        Assert.False(Directory.Exists(target + ".restore-previous"));
+        Assert.Equal("live progress", Read($"steam/{Account}/profile1/saves/progress.save"));
+        Assert.Equal("current settings", Read($"steam/{Account}/settings.save"));
+    }
+
+    [Fact]
+    public void RestoreRecoversInterruptedRestoreBeforeCreatingSafetyBackupAndPreservingSettings()
+    {
+        CreateSwitchBackup("20261101T100000Z-before-beta", Account, "older progress");
+        string target = Path.Combine(_sandbox, "steam", Account);
+        Directory.Move(target, target + ".restore-previous");
+
+        var result = _backups.Restore(Account, "20261101T100000Z-before-beta", new DateTime(2026, 11, 10, 8, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal("20261110T080000Z-before-restore", result.SafetyBackupId);
+        Assert.Equal("older progress", Read($"steam/{Account}/profile1/saves/progress.save"));
+        Assert.Equal("current settings", Read($"steam/{Account}/settings.save"));
+        Assert.Equal("live progress", Read($"save-backups/20261110T080000Z-before-restore/steam/{Account}/profile1/saves/progress.save"));
+        Assert.False(Directory.Exists(target + ".restore-previous"));
+    }
+
+    [Fact]
+    public void BackupAndRestoreDirectoryWalksSkipSymlinks()
+    {
+        string outside = Directory.CreateTempSubdirectory("sts2-symlink-outside-").FullName;
+        try
+        {
+            string secretFile = Path.Combine(outside, "secret.save");
+            File.WriteAllText(secretFile, "outside secret");
+            Directory.CreateDirectory(Path.Combine(outside, "dir"));
+            File.WriteAllText(Path.Combine(outside, "dir", "nested.save"), "outside nested");
+
+            string accountDir = Path.Combine(_sandbox, "steam", Account);
+            File.CreateSymbolicLink(Path.Combine(accountDir, "profile1", "saves", "linked.save"), secretFile);
+            Directory.CreateSymbolicLink(Path.Combine(accountDir, "profile2"), Path.Combine(outside, "dir"));
+            Directory.CreateSymbolicLink(Path.Combine(accountDir, "loop"), accountDir);
+
+            var manual = _backups.CreateManualBackup(Account, new DateTime(2026, 11, 29, 15, 0, 0, DateTimeKind.Utc));
+            Assert.NotNull(manual);
+            Assert.Equal(1, manual.Files);
+            Assert.False(File.Exists(Path.Combine(_sandbox, $"save-backups/{manual.Id}/steam/{Account}/profile1/saves/linked.save")));
+            Assert.False(Directory.Exists(Path.Combine(_sandbox, $"save-backups/{manual.Id}/steam/{Account}/profile2")));
+
+            string backupAccountDir = Path.Combine(_sandbox, "save-backups", manual.Id, "steam", Account);
+            File.CreateSymbolicLink(Path.Combine(backupAccountDir, "profile1", "saves", "from-backup-link.save"), secretFile);
+            Directory.CreateSymbolicLink(Path.Combine(backupAccountDir, "profile3"), Path.Combine(outside, "dir"));
+            Directory.CreateSymbolicLink(Path.Combine(_sandbox, "save-backups", "20261130T000000Z-manual"), Path.Combine(_sandbox, "save-backups", manual.Id));
+
+            var listed = _backups.List(Account);
+            Assert.Single(listed);
+            Assert.Equal(manual.Id, listed[0].Id);
+            Assert.Equal(1, listed[0].Files);
+
+            var restored = _backups.Restore(Account, manual.Id, new DateTime(2026, 11, 29, 16, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(1, restored.FilesRestored);
+            Assert.False(File.Exists(Path.Combine(accountDir, "profile1", "saves", "from-backup-link.save")));
+            Assert.False(Directory.Exists(Path.Combine(accountDir, "profile3")));
+            Assert.Equal("outside secret", File.ReadAllText(secretFile));
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
     public void RestoresNestedBeforeCloudGetBackupWithoutDoubleNestingAccountFolder()
     {
         Put($"save-backups/20261124T133000Z/steam/{Account}/profile1/saves/progress.save", "nested pre-cloud progress");

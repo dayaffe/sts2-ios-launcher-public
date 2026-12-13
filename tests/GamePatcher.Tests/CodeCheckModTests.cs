@@ -44,20 +44,20 @@ public sealed class CodeCheckModTests : IDisposable
         });
     }
 
-    [GameAssemblyFact("0.113.1")]
+    [GameAssemblyFact("0.115.0")]
     public void AnOptionalModThatDoesNotFitIsLeftOutByItsName()
     {
-        var result = GameAssemblyPreparation.CheckCode(CodeOnly("0.113.1"), null, Mismatched(optional: true), new HashSet<string> { "Opt" });
+        var result = GameAssemblyPreparation.CheckCode(CodeOnly("0.115.0"), null, Mismatched(optional: true), new HashSet<string> { "Opt" });
         Assert.Null(result.Reason);
         var left = Assert.Single(result.LeftOut!);
         Assert.Equal(("Opt", "Optional Mod"), (left.Id, left.Name));
         Assert.StartsWith("DLL hash ", left.Reason);
     }
 
-    [GameAssemblyFact("0.113.1")]
+    [GameAssemblyFact("0.115.0")]
     public void AModTheGameCannotStartWithoutThatDoesNotFitRefusesTheBuild()
     {
-        var result = GameAssemblyPreparation.CheckCode(CodeOnly("0.113.1"), null, Mismatched(optional: false), new HashSet<string>());
+        var result = GameAssemblyPreparation.CheckCode(CodeOnly("0.115.0"), null, Mismatched(optional: false), new HashSet<string>());
         Assert.StartsWith("the built-in mods could not be prepared for it (Opt: DLL hash ", result.Reason);
     }
 }

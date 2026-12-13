@@ -69,6 +69,22 @@ public sealed class SteamLoginSession : IDisposable
         return _connection = new SteamConnection(AccountName, OpenRefreshToken, _logger, signInOnce);
     }
 
+    /// <summary>
+    /// Signs <paramref name="connection"/>, from <see cref="ConnectionForGame"/>, in now, off the calling thread. When that fails or is
+    /// cancelled the connection is closed and dropped, so the launcher's next Steam request makes a new one that reads the token again
+    /// instead of one whose single sign-in is spent.
+    /// </summary>
+    public async Task SignInForGameAsync(SteamConnection connection, CancellationToken cancellationToken)
+    {
+        // No ConfigureAwait(false): the release runs back on the caller's thread, which owns this session's connection.
+        try { await Task.Run(() => connection.SignIn(cancellationToken), cancellationToken).WaitAsync(cancellationToken); }
+        catch
+        {
+            ReleaseRefreshToken();
+            throw;
+        }
+    }
+
     private string OpenRefreshToken() => _credentials.OpenRefreshToken() ?? throw new SteamTokenUnavailableException();
 
     /// <summary>The player wants Face ID, Touch ID or the passcode asked for before Steam is used. On unless they turned it off.</summary>

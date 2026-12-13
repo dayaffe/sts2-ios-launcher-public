@@ -17,7 +17,7 @@ public sealed record GameProfile(string Version, IReadOnlyDictionary<string, str
 {
     public IReadOnlyList<string> TexturesKeptOriginal => TexturesKeptOriginalList ?? [];
 
-    /// <summary>Part of the shader warmup's stamp, so another build warms up again. For v0.111.0 it is the stamp the app used before profiles were a list.</summary>
+    /// <summary>Part of the shader warmup's stamp, so another build warms up again.</summary>
     public string WarmupId => $"v{Version}-full-game-integration-v1";
 
     /// <summary>The pin for a file of <see cref="GameLayout.Files"/>, by where it goes in the game folder, or null if this profile names none.</summary>
@@ -104,8 +104,8 @@ public static class GameLayout
 
     /// <summary>
     /// The files to download: the pack, the assemblies the app reads or loads, and <c>release_info.json</c>. The reporting SDK's are optional,
-    /// because Steam's normal version (Stable, build 23811903) has no <c>Sentry.Godot.dll</c>. A profile that pins one makes it required,
-    /// and for any other build the patches say whether the game needed it.
+    /// so an untested build without them still downloads. A profile that pins one makes it required, and for an untested build the patches
+    /// say whether the game needed it.
     /// </summary>
     public static IReadOnlyList<GameLayoutFile> Files { get; } =
     [

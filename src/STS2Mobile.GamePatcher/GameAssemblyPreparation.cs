@@ -374,8 +374,7 @@ public sealed class GameAssemblyPreparation(string gameFolder, GameProfile? prof
             var root = document.RootElement;
             var files = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var file in root.GetProperty("files").EnumerateObject()) files[file.Name] = file.Value.GetString() ?? "";
-            // A record from before untested builds were prepared is of a tested one.
-            bool tested = !root.TryGetProperty("tested", out var flag) || flag.GetBoolean();
+            bool tested = root.GetProperty("tested").GetBoolean();
             List<PatchOutcome>? patches = root.TryGetProperty("patches", out var list) && list.ValueKind == JsonValueKind.Array
                 ? list.EnumerateArray().Select(patch => new PatchOutcome(patch.GetProperty("name").GetString()!, patch.GetProperty("required").GetBoolean(),
                     patch.GetProperty("applied").GetBoolean(), Sha256File.ReadString(patch, "note"))).ToList()

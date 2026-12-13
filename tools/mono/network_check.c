@@ -3,8 +3,9 @@
 // DllImport of libSystem.Native go through. Every Dns call, HttpClient, ClientWebSocket and Socket reaches the system that way,
 // whatever its proxy or handler settings. Code that makes system calls itself does not.
 //
-// A name is looked up only when the check the app installed allows it, and the addresses an allowed lookup returns are kept.
-// A connect, or a send that names an address, goes through to a kept address, to loopback or to a local socket; any other
+// A name is looked up only when the check the app installed allows it, and the addresses an allowed lookup returns are kept
+// with that name. A connect, or a send that names an address, goes through to loopback, to a local socket, or to a kept address
+// while the check still allows a name it was kept for, so an address the check stops allowing by name is closed too; any other
 // address is put to the check, as text. Nothing is checked until the check is installed, which the app does before the
 // game starts, so before any mod's code runs; the first install wins.
 #include <arpa/inet.h>
@@ -48,10 +49,15 @@ extern int32_t SystemNative_ConvertErrorPlatformToPal (int32_t platformErrno);
 typedef int32_t (*network_check) (const char *host);
 static network_check installed;
 
-// Addresses that allowed lookups returned, IPv4 ones mapped into IPv6, the oldest replaced first. A launch reaches a few
-// dozen hosts, each with a handful of addresses.
+// Addresses that allowed lookups returned, each with the name looked up, IPv4 ones mapped into IPv6, the oldest replaced
+// first. A launch reaches a few dozen hosts, each with a handful of addresses. A DNS name is at most 253 characters.
 #define KEPT_MAX 1024
-static struct in6_addr kept[KEPT_MAX];
+#define KEPT_NAME_SIZE 256
+#define KEPT_NAMES_ASKED 16
+static struct {
+    struct in6_addr address;
+    char name[KEPT_NAME_SIZE];
+} kept[KEPT_MAX];
 static int kept_count, kept_next;
 static pthread_mutex_t kept_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -70,19 +76,25 @@ mapped (const uint8_t *ipv4, struct in6_addr *address)
     memcpy (&address->s6_addr[12], ipv4, 4);
 }
 
+// Copies the names an address was kept for into names, at most KEPT_NAMES_ASKED of them, and returns how many. The caller
+// holds kept_lock.
 static int
-is_kept (const struct in6_addr *address)
+kept_names (const struct in6_addr *address, char names[][KEPT_NAME_SIZE])
 {
-    for (int i = 0; i < kept_count; i++) {
-        if (memcmp (&kept[i], address, sizeof *address) == 0)
-            return 1;
+    int found = 0;
+    for (int i = 0; i < kept_count && found < KEPT_NAMES_ASKED; i++) {
+        if (memcmp (&kept[i].address, address, sizeof *address) == 0)
+            memcpy (names[found++], kept[i].name, KEPT_NAME_SIZE);
     }
-    return 0;
+    return found;
 }
 
 static void
-keep (const HostEntry *entry)
+keep (const char *name, const HostEntry *entry)
 {
+    // A longer name is no DNS name; its addresses are put to the check as text instead.
+    if (strlen (name) >= KEPT_NAME_SIZE)
+        return;
     pthread_mutex_lock (&kept_lock);
     for (int i = 0; i < entry->IPAddressCount; i++) {
         struct in6_addr address;
@@ -90,9 +102,13 @@ keep (const HostEntry *entry)
             memcpy (&address, entry->IPAddressList[i].Address, sizeof address);
         else
             mapped (entry->IPAddressList[i].Address, &address);
-        if (is_kept (&address))
+        int known = 0;
+        for (int k = 0; k < kept_count && !known; k++)
+            known = memcmp (&kept[k].address, &address, sizeof address) == 0 && strcmp (kept[k].name, name) == 0;
+        if (known)
             continue;
-        kept[kept_next] = address;
+        kept[kept_next].address = address;
+        strcpy (kept[kept_next].name, name);
         kept_next = (kept_next + 1) % KEPT_MAX;
         if (kept_count < KEPT_MAX)
             kept_count++;
@@ -119,11 +135,15 @@ address_allowed (const uint8_t *socket_address, int32_t length)
     int v4 = IN6_IS_ADDR_V4MAPPED (&address);
     if (v4 ? address.s6_addr[12] == 127 : IN6_IS_ADDR_LOOPBACK (&address))
         return 1;
+    // The check is managed code, so it is asked once the lock is let go.
+    char names[KEPT_NAMES_ASKED][KEPT_NAME_SIZE];
     pthread_mutex_lock (&kept_lock);
-    int found = is_kept (&address);
+    int found = kept_names (&address, names);
     pthread_mutex_unlock (&kept_lock);
-    if (found)
-        return 1;
+    for (int i = 0; i < found; i++) {
+        if (check (names[i]))
+            return 1;
+    }
     char text[INET6_ADDRSTRLEN];
     if (!inet_ntop (v4 ? AF_INET : AF_INET6, v4 ? (const void *)&address.s6_addr[12] : (const void *)&address, text, sizeof text))
         return 0;
@@ -139,8 +159,8 @@ sts2_get_host_entry_for_name (const uint8_t *address, int32_t addressFamily, Hos
         return GETADDRINFO_NONAME;
     }
     int32_t result = SystemNative_GetHostEntryForName (address, addressFamily, entry);
-    if (check && result == 0)
-        keep (entry);
+    if (check && address && result == 0)
+        keep ((const char *)address, entry);
     return result;
 }
 

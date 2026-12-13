@@ -11,7 +11,7 @@ using STS2Mobile.Platform;
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// Live iOS orientation switching and portrait reflow for the game's main menu, settings screen, top bar and 2-row relic strip
+/// Live iOS orientation switching and portrait reflow for the game's main menu, settings screen, top bar and relic strip.
 /// Every control touched in portrait has its desktop layout captured before the first change so turning Portrait Mode
 /// off restores the original landscape layout without restarting the game.
 /// </summary>
@@ -20,6 +20,7 @@ internal sealed class PortraitLayout
     private const string SafeCapName = "PortraitSafeCap";
     private const string ExpandSpacerName = "PortraitExpandSpacer";
     private const string RelicPagerName = "PortraitRelicPager";
+    private const string RoomPillName = "PortraitRoomPill";
     private const string TopBarTypeName = "MegaCrit.Sts2.Core.Nodes.CommonUi.NTopBar";
     private const string RelicInventoryTypeName = "MegaCrit.Sts2.Core.Nodes.Relics.NRelicInventory";
     private const string PotionTypeName = "MegaCrit.Sts2.Core.Nodes.Potions.NPotion";
@@ -29,23 +30,31 @@ internal sealed class PortraitLayout
     private const float TopBarRowHeight = PortraitBands.TopBarRowHeight;
     // The right margin the game's scene gives the top bar's boss icon.
     private const int BossIconMarginRight = 4;
-    // The top bar's items were small: relics 96 units (33 points, were 78), ten to a row, so a page of
-    // two rows holds 18 with the pager taking two places.
+    // Relics are 96 units (33 points), ten to a row, so a page of two rows holds 18 with the pager taking two places.
     private const float PortraitRelicSize = 96f;
     private const float DesktopRelicSize = 68f;
     private const int PortraitRelicsPerPage = 18;
-    // Sizes for a finger. A potion slot is 44 points (127 units) in its own row under the top bar, and the map,
-    // deck and settings buttons are 44 points wide, their touch area reaching up into the safe cap to be 44 points tall.
+    // Sizes for a finger. A potion slot is 44 points (127 units) in its own row under the top bar, paired with
+    // right-aligned floor and boss icons on the same row. Map, deck and settings buttons stay above 44 points wide
+    // with enlarged icons and touch areas reaching up into the safe cap.
     private const string PotionRowName = "PotionMarginifier";
     private const float PotionSlotSize = PortraitBands.MinTarget;
     private const float PotionPictureScale = 1.5f;
-    private const float TopBarButtonWidth = PortraitBands.MinTarget;
+    private const float TopBarButtonWidth = 132f;
     private const float TopBarRowInset = 4f;
     private const float TopBarTouchRise = PortraitBands.MinTarget - (TopBarRowHeight - TopBarRowInset);
-    // Health, gold and floor numbers at 38 units (13 points; the game's 32 is 11) and their icons 48 wide (were
-    // 40), as much as the row's width allows with three digit health.
-    private const int TopBarNumberFontSize = 38;
-    private const float TopBarIconWidth = 48f;
+    private const int TopBarNumberFontSize = 50;
+    private const float TopBarIconWidth = 66f;
+    private const float TopBarRightIconScale = 1.5f;
+    private const float TopBarDeckIconScale = 1.42f;
+    private const int TopBarDeckCountFontSize = 42;
+    private const float AscensionBadgeGap = 6f;
+    private const float AscensionBadgeSize = 52f;
+    private const float AscensionBadgeScale = 1.4f;
+    private const int AscensionLabelMinFont = 26;
+    private const int AscensionLabelMaxFont = 28;
+    private const int SettingsLanguageMinFont = 21;
+    private const int SettingsLanguageMaxFont = 26;
     // The main menu's entries, 44 points tall and 208 wide, text 50 units (about 17 points), the column's box
     // from a little above the screen's middle to near the city at the bottom (the entries are centred in it).
     private const float MenuButtonWidth = 600f;
@@ -63,9 +72,9 @@ internal sealed class PortraitLayout
     // The rows end this far above the canvas's lower edge, clear of the back button in the lower left corner.
     private const float SettingsBottomGap = 380f;
     private const string SettingsClipperPath = "ScrollContainer/Mask/Clipper";
-    private const string SettingsSpacerName = "PortraitScaleSpacer";
+    internal const string SettingsSpacerName = "PortraitScaleSpacer";
 
-    // Neutral slate stone cap (#2C444F = RGB 44, 68, 79) matching top_bar.tres with neutral white balance.
+    // Slate stone cap (#2C444F = RGB 44, 68, 79), the colour of top_bar.tres.
     private static readonly Color SafeCapColor = new(44f / 255f, 68f / 255f, 79f / 255f, 1f);
     private static readonly Color PagerFillColor = new(24f / 255f, 37f / 255f, 45f / 255f, 0.94f);
     private static readonly Color PagerBorderColor = new(118f / 255f, 146f / 255f, 162f / 255f, 0.9f);
@@ -75,36 +84,57 @@ internal sealed class PortraitLayout
     private readonly Dictionary<ulong, Vector2> _relicOriginalPos = new();
     private readonly Dictionary<ulong, int> _relicPages = new();
     private readonly HashSet<ulong> _wiredTopBars = new();
+    private readonly HashSet<ulong> _wiredBossChildren = new();
     private readonly HashSet<ulong> _wiredInventories = new();
     private readonly HashSet<ulong> _wiredPotionHolders = new();
     // Labels whose font portrait enlarges (top bar numbers, the deck count, the main menu's entries), with the game's own
     // font size to put back in landscape.
     private readonly Dictionary<ulong, (bool HadOverride, int Size)> _fontSizes = new();
+    private readonly Dictionary<ulong, (int? Min, int? Max)> _labelFontLimits = new();
+    private readonly Dictionary<ulong, TextServer.AutowrapMode> _richWrapModes = new();
+    private readonly HashSet<ulong> _hitTargets = new();
+    private readonly HashSet<ulong> _hitHolders = new();
     private readonly HashSet<ulong> _wiredMenuLabels = new();
+    private readonly HashSet<ulong> _portraitSettings = new();
+    private readonly LandscapeCombatLayout _landscapeCombat = new();
+    private readonly LandscapeTopBarLayout _landscapeTopBar = new();
+    private readonly LandscapeMapLegendLayout _landscapeMap = new();
+    private readonly LandscapeRewardLayout _landscapeRewards = new();
+    private readonly LandscapeBetweenLayout _landscapeBetween = new();
+    private readonly LandscapeMenuLayout _landscapeMenu = new();
+    private readonly LandscapeOverlayLayout _landscapeOverlays = new();
+    private readonly LandscapeGameOverLayout _landscapeGameOver = new();
+    private readonly LandscapeFtueLayout _landscapeFtues = new();
+    private readonly LandscapeArchiveLayout _landscapeArchive = new();
     private readonly PortraitCombatLayout _combat = new();
     private readonly PortraitBetweenLayout _between = new();
     private readonly PortraitScreenFit _fit = new();
     private readonly PortraitMenuLayout _menus = new();
     private readonly PortraitOverlayLayout _overlays = new();
+    private static PortraitLayout? _instance;
     private SceneTree? _tree;
     private FieldInfo? _topBarHideTween;
     // The run's top bar and relic strip, as last laid out in portrait (see KeepRunBarsInPlace).
     private ulong _runTopBarId;
     private ulong _runRelicsId;
     private bool _applyQueued;
+    private bool _applying;
     private int _switchGeneration;
 
-    // True from the first portrait layout until landscape has been put back after Portrait Mode is turned off. While it is
-    // false nothing here writes to the game, so landscape with Portrait Mode never on is the game's own.
+    // Track which orientation currently owns live layout mutations so every flip restores desktop state first.
     private bool _needsRestore;
+    private bool _landscapeNeedsRestore;
 
     public void Attach(SceneTree tree, bool initialPortrait)
     {
         if (_tree != null) Detach();
+        _instance = this;
         _tree = tree;
         SafeAreaCanvas.SetPortrait(initialPortrait);
+        _landscapeTopBar.SetQueueApply(QueueApply);
         tree.Root.SizeChanged += OnRootSizeChanged;
         tree.NodeAdded += OnNodeAdded;
+        foreach (Node node in Traverse(tree.Root)) TrackLandscapeNode(node);
         tree.ProcessFrame += OnProcessFrame;
         RenderingServer.FramePreDraw += OnFramePreDraw;
         QueueApply();
@@ -117,6 +147,20 @@ internal sealed class PortraitLayout
         _tree.NodeAdded -= OnNodeAdded;
         _tree.ProcessFrame -= OnProcessFrame;
         RenderingServer.FramePreDraw -= OnFramePreDraw;
+        _landscapeCombat.Detach();
+        _landscapeTopBar.Detach();
+        _landscapeMap.Detach();
+        _landscapeRewards.Detach();
+        _landscapeBetween.Detach();
+        _landscapeMenu.Detach();
+        _landscapeOverlays.Detach();
+        _landscapeGameOver.Detach();
+        _landscapeFtues.Detach();
+        _landscapeArchive.Detach();
+        _landscapeNeedsRestore = false;
+        LandscapeSafeArea.RemoveHitPads(_hitTargets, _hitHolders);
+        _portraitSettings.Clear();
+        if (ReferenceEquals(_instance, this)) _instance = null;
         _tree = null;
     }
 
@@ -172,12 +216,19 @@ internal sealed class PortraitLayout
         }
     }
 
-    /// <summary>Applies a landscape Screen Fit choice live with zero restart.</summary>
+    /// <summary>Applies a landscape Screen Fit choice at once, without a restart.</summary>
     public void ApplyScreenFit(ScreenFit fit)
     {
         SafeAreaCanvas.SetScreenFit(fit);
         if (_tree == null || !GodotObject.IsInstanceValid(_tree.Root) || SafeAreaCanvas.IsPortrait) return;
+        if (_landscapeNeedsRestore)
+        {
+            RestoreLandscapeFromPhone();
+            _landscapeNeedsRestore = false;
+        }
         UpdateWindowCanvas(_tree.Root);
+        ApplyImmediate();
+        QueueApply();
         Vector2I size = DisplayServer.WindowGetSize();
         GD.Print($"Screen fit applied live: {fit}, window {size.X}x{size.Y}, canvas {_tree.Root.ContentScaleSize.X}x{_tree.Root.ContentScaleSize.Y} ({_tree.Root.ContentScaleAspect}), sideInset={SafeAreaCanvas.SideInset():0.####}.");
         if (SafeAreaCanvas.DebugState() is { } safeState) GD.Print($"Safe area state: {safeState} displaySafe={DisplayServer.GetDisplaySafeArea()}.");
@@ -206,7 +257,7 @@ internal sealed class PortraitLayout
     {
         if (portrait || SafeAreaCanvas.IsPortrait || !_needsRestore) return;
         _needsRestore = false;
-        GD.Print("Portrait layout: landscape restored; the game's own layout from here.");
+        GD.Print("Portrait layout: landscape restored.");
     }
 
     private static void UpdateWindowCanvas(Window root)
@@ -225,10 +276,20 @@ internal sealed class PortraitLayout
 
     private void OnNodeAdded(Node node)
     {
+        bool landscapeWatched = TrackLandscapeNode(node);
         _overlays.Track(node);
-        // An ancient's rows are sized as they are added: the game measures them for its slide in the same frame.
-        if (SafeAreaCanvas.IsPortrait && node is Control added && _between.LayoutOnAdd(added)) _needsRestore = true;
-        if (node is NMainMenu or NSettingsScreen)
+        // An ancient's rows and rewards window are sized as they are added so the game's opening tweens measure the final layout.
+        if (node is Control added)
+        {
+            Window? root = _tree != null && GodotObject.IsInstanceValid(_tree.Root) ? _tree.Root : null;
+            if (SafeAreaCanvas.IsPortrait && _between.LayoutOnAdd(added, root)) _needsRestore = true;
+            else if (!SafeAreaCanvas.IsPortrait)
+            {
+                float relicsBottom = _landscapeTopBar.CurrentRelicsBottomY();
+                if (_landscapeBetween.LayoutOnAdd(added, root, relicsBottom)) _landscapeNeedsRestore = true;
+            }
+        }
+        if (node is NMainMenu or NSettingsScreen || landscapeWatched)
         {
             QueueApply();
             return;
@@ -240,25 +301,69 @@ internal sealed class PortraitLayout
             QueueApply();
     }
 
+    private bool TrackLandscapeNode(Node node)
+    {
+        _landscapeCombat.Track(node);
+        _landscapeTopBar.Track(node);
+        _landscapeMap.Track(node);
+        _landscapeRewards.Track(node);
+        bool between = _landscapeBetween.Track(node);
+        bool menu = _landscapeMenu.Track(node);
+        bool overlays = _landscapeOverlays.Track(node, _tree?.Root);
+        bool gameOver = _landscapeGameOver.Track(node);
+        bool ftue = _landscapeFtues.Track(node);
+        bool archive = _landscapeArchive.Track(node);
+        return between || menu || overlays || gameOver || ftue || archive;
+    }
+
     private void OnProcessFrame()
     {
-        if (_tree == null || !SafeAreaCanvas.IsPortrait || !GodotObject.IsInstanceValid(_tree.Root))
+        if (_tree == null || !GodotObject.IsInstanceValid(_tree.Root)) return;
+        if (!SafeAreaCanvas.IsPortrait)
+        {
+            _landscapeTopBar.OnProcessFrame();
+            float relicsBottom = _landscapeTopBar.CurrentRelicsBottomY();
+            _landscapeCombat.OnProcessFrame(_tree, relicsBottom);
+            _landscapeMap.OnProcessFrame(_tree.Root);
+            _landscapeRewards.Apply();
+            _landscapeBetween.OnProcessFrame(_tree.Root, relicsBottom);
+            _landscapeMenu.OnProcessFrame(_tree.Root);
+            _landscapeOverlays.OnProcessFrame(_tree.Root);
+            _landscapeGameOver.OnProcessFrame(_tree.Root);
+            _landscapeFtues.OnProcessFrame(_tree.Root);
+            _landscapeArchive.OnProcessFrame(_tree.Root);
             return;
+        }
         _needsRestore = true;
         float capHeight = ComputeCapHeight(_tree.Root);
-        KeepRunBarsInPlace();
-        _combat.OnProcessFrame(_tree, capHeight);
-        _between.OnProcessFrame(_tree.Root, capHeight);
-        _fit.OnProcessFrame(_tree.Root, capHeight);
+        float relicBandHeight = CurrentRelicBandHeight(_tree.Root);
+        float stageTopY = capHeight + PortraitBands.RunContentTopForRelics(relicBandHeight);
+        _combat.OnProcessFrame(_tree, capHeight, stageTopY);
+        _between.OnProcessFrame(_tree.Root, capHeight, relicBandHeight);
+        _fit.OnProcessFrame(_tree.Root);
         _menus.OnProcessFrame(_tree.Root, capHeight);
-        _overlays.OnProcessFrame(_tree.Root);
+        _overlays.OnProcessFrame(_tree.Root, relicBandHeight);
+        foreach (ulong id in _portraitSettings)
+            if (GodotObject.InstanceFromId(id) is NSettingsScreen settings && GodotObject.IsInstanceValid(settings) && settings.IsVisibleInTree())
+                UpdateSettingsScrollRoom(settings, forceRefresh: false);
     }
 
     private void OnFramePreDraw()
     {
-        if (_tree == null || !SafeAreaCanvas.IsPortrait || !GodotObject.IsInstanceValid(_tree.Root))
+        if (_tree == null || !GodotObject.IsInstanceValid(_tree.Root))
             return;
-        _combat.OnFramePreDraw(_tree);
+        if (SafeAreaCanvas.IsPortrait)
+        {
+            // The game's opening tweens run after ProcessFrame and before the frame is drawn.
+            KeepRunBarsInPlace();
+            _between.OnFramePreDraw(_tree.Root);
+            _combat.OnFramePreDraw(_tree);
+        }
+        else
+        {
+            _landscapeCombat.OnFramePreDraw(_tree);
+            _landscapeBetween.OnFramePreDraw(_tree.Root);
+        }
     }
 
     internal static float ComputeCapHeight(Window root)
@@ -275,7 +380,7 @@ internal sealed class PortraitLayout
 
     private void QueueApply()
     {
-        if (_applyQueued || _tree == null) return;
+        if (_applyQueued || _applying || _tree == null) return;
         _applyQueued = true;
         Callable.From(ApplyDeferred).CallDeferred();
     }
@@ -288,14 +393,49 @@ internal sealed class PortraitLayout
 
     public void ApplyImmediate()
     {
+        if (_applying || _tree == null || !GodotObject.IsInstanceValid(_tree.Root)) return;
+        _applying = true;
+        try
+        {
+            ApplyImmediateCore();
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    private void ApplyImmediateCore()
+    {
         if (_tree == null || !GodotObject.IsInstanceValid(_tree.Root)) return;
         PruneDeadInstances();
         bool portrait = SafeAreaCanvas.IsPortrait;
         if (!portrait)
         {
-            // Landscape that was never laid out in portrait (or has been put back since) is left to the game.
-            if (_needsRestore) RestoreLandscape(_tree.Root);
+            if (_needsRestore)
+            {
+                RestoreLandscapeFromPhone();
+                RestoreLandscape(_tree.Root);
+                _needsRestore = false;
+            }
+            _landscapeNeedsRestore = true;
+            _landscapeCombat.SetEnabled(true);
+            _landscapeTopBar.Apply(_tree.Root);
+            float relicsBottom = _landscapeTopBar.CurrentRelicsBottomY();
+            _landscapeMap.Apply(_tree.Root);
+            _landscapeRewards.Apply();
+            _landscapeBetween.Apply(_tree.Root, relicsBottom);
+            _landscapeMenu.Apply(_tree.Root);
+            _landscapeOverlays.Apply(_tree.Root);
+            _landscapeGameOver.Apply(_tree.Root);
+            _landscapeFtues.Apply(_tree.Root);
+            _landscapeArchive.Apply(_tree.Root);
             return;
+        }
+        if (_landscapeNeedsRestore)
+        {
+            RestoreLandscapeFromPhone();
+            _landscapeNeedsRestore = false;
         }
         _needsRestore = true;
         float canvasHeight = Math.Max(_tree.Root.GetVisibleRect().Size.Y, SafeAreaCanvas.MinPortraitHeight);
@@ -319,9 +459,13 @@ internal sealed class PortraitLayout
                     LayoutRelicInventoryPortrait(flow, capHeight);
                 }
                 else if (typeName == EarlyAccessDisclaimerTypeName) LayoutEarlyAccessPortrait(control);
-                else if (typeName == PortraitCombatLayout.CombatRoomTypeName) _combat.ApplyRoomImmediate(control, capHeight, canvasHeight);
+                else if (typeName == PortraitCombatLayout.CombatRoomTypeName)
+                {
+                    float stageTopY = capHeight + PortraitBands.RunContentTopForRelics(CurrentRelicBandHeight(_tree.Root));
+                    _combat.ApplyRoomImmediate(control, capHeight, canvasHeight, stageTopY);
+                }
                 else if (typeName != null && PortraitBetweenLayout.WatchedTypeNames.Contains(typeName))
-                    _between.ApplyNode(control, typeName, capHeight, canvasHeight, _tree.Root.GetVisibleRect().Size.X);
+                    _between.ApplyNode(control, typeName, capHeight, canvasHeight, _tree.Root.GetVisibleRect().Size.X, CurrentRelicBandHeight(_tree.Root));
                 else if (typeName != null && PortraitScreenFit.Handles(typeName))
                     _fit.ApplyNode(control, typeName, FitBandTop(typeName, capHeight), _tree.Root.GetVisibleRect().Size);
                 else if (typeName != null && PortraitMenuLayout.WatchedTypeNames.Contains(typeName))
@@ -332,6 +476,20 @@ internal sealed class PortraitLayout
         }
     }
 
+    private void RestoreLandscapeFromPhone()
+    {
+        _landscapeCombat.SetEnabled(false);
+        _landscapeTopBar.Restore();
+        _landscapeMap.Restore();
+        _landscapeRewards.Restore();
+        _landscapeBetween.Restore();
+        _landscapeMenu.Restore();
+        _landscapeOverlays.Restore();
+        _landscapeGameOver.Restore();
+        _landscapeFtues.Restore();
+        _landscapeArchive.Restore();
+    }
+
     private void RestoreLandscape(Node root)
     {
         _combat.RestoreLandscape(root);
@@ -339,6 +497,7 @@ internal sealed class PortraitLayout
         _fit.RestoreLandscape();
         _menus.RestoreLandscape();
         _overlays.RestoreLandscape();
+        _portraitSettings.Clear();
 
         foreach ((ulong id, PortraitControlSnapshot snapshot) in _snapshots)
         {
@@ -369,19 +528,31 @@ internal sealed class PortraitLayout
                 if (typeName == TopBarTypeName)
                 {
                     if (control.GetNodeOrNull<CanvasItem>(SafeCapName) is { } cap) cap.Visible = false;
+                    if (control.GetNodeOrNull<CanvasItem>(RoomPillName) is { } roomPill) roomPill.Visible = false;
                     if (control.GetNodeOrNull<CanvasItem>("LeftAlignedStuff/" + ExpandSpacerName) is { } spacer) spacer.Visible = false;
                     if (control.GetNodeOrNull<Node>("%TimerContainer") is { } timer && timer.HasMethod("RefreshVisibility"))
                         timer.Call("RefreshVisibility");
-                    if (control.GetNodeOrNull<Control>(PotionRowName) is { } potionRow &&
-                        control.GetNodeOrNull<Control>("LeftAlignedStuff") is { } leftBox)
+                    // The run populates this row after the top bar enters the tree.
+                    if (control.GetNodeOrNull<Control>("%Modifiers") is { } modifiers)
+                        modifiers.Visible = modifiers.GetChildren().OfType<Control>().Any();
+                    if (control.GetNodeOrNull<Control>("LeftAlignedStuff") is { } leftBox)
                     {
-                        // Back into the top bar's row, after the gold, where the game's scene has it.
-                        potionRow.Reparent(leftBox, keepGlobalTransform: false);
-                        int after = leftBox.GetNodeOrNull<Node>("TopBarGold")?.GetIndex() ?? 2;
-                        leftBox.MoveChild(potionRow, Math.Min(after + 1, leftBox.GetChildCount() - 1));
+                        if (control.GetNodeOrNull<Control>(PotionRowName) is { } potionRow && potionRow.GetParent() != leftBox)
+                        {
+                            // Back into the top bar's row, after the gold, where the game's scene has it.
+                            potionRow.Reparent(leftBox, keepGlobalTransform: false);
+                            int after = leftBox.GetNodeOrNull<Node>("TopBarGold")?.GetIndex() ?? 2;
+                            leftBox.MoveChild(potionRow, Math.Min(after + 1, leftBox.GetChildCount() - 1));
+                        }
+                        if (control.GetNodeOrNull<Control>("%RoomIcons") is { } roomIcons && roomIcons.GetParent() != leftBox)
+                        {
+                            roomIcons.Reparent(leftBox, keepGlobalTransform: false);
+                            int before = leftBox.GetNodeOrNull<Node>("Modifiers")?.GetIndex() ?? leftBox.GetChildCount() - 1;
+                            leftBox.MoveChild(roomIcons, Math.Min(before, leftBox.GetChildCount() - 1));
+                        }
                     }
-                    if (control.GetNodeOrNull<Control>("%TopBarPortraitTip") is { } portraitTip)
-                        PhoneHitArea.Remove(portraitTip);
+                    foreach (string hitName in new[] { "%TopBarPortraitTip", "%FloorIcon", "%BossIcon" })
+                        if (control.GetNodeOrNull<Control>(hitName) is { } hitTarget) PhoneHitArea.Remove(hitTarget);
                     RestorePotionHoldersLandscape(control);
                 }
                 else if (typeName == RelicInventoryTypeName && control is FlowContainer inventory)
@@ -391,6 +562,7 @@ internal sealed class PortraitLayout
             }
         }
 
+        LandscapeSafeArea.RemoveHitPads(_hitTargets, _hitHolders);
         foreach ((ulong id, (bool hadOverride, int size)) in _fontSizes)
         {
             if (GodotObject.InstanceFromId(id) is not Control label || !GodotObject.IsInstanceValid(label)) continue;
@@ -398,6 +570,33 @@ internal sealed class PortraitLayout
             else label.RemoveThemeFontSizeOverride("font_size");
         }
         _fontSizes.Clear();
+        foreach ((ulong id, (int? min, int? max)) in _labelFontLimits)
+        {
+            if (GodotObject.InstanceFromId(id) is not Control label || !GodotObject.IsInstanceValid(label)) continue;
+            if (min is { } minVal) label.Set("MinFontSize", minVal);
+            if (max is { } maxVal) label.Set("MaxFontSize", maxVal);
+            if (label.IsInsideTree() && label.HasMethod("RefreshSize")) label.Call("RefreshSize");
+        }
+        _labelFontLimits.Clear();
+        foreach ((ulong id, TextServer.AutowrapMode mode) in _richWrapModes)
+            if (GodotObject.InstanceFromId(id) is RichTextLabel label && GodotObject.IsInstanceValid(label))
+                label.AutowrapMode = mode;
+        _richWrapModes.Clear();
+    }
+
+    private void SetLabelFontLimits(Control label, int minFont, int maxFont)
+    {
+        ulong id = label.GetInstanceId();
+        if (!_labelFontLimits.ContainsKey(id))
+        {
+            Variant curMin = label.Get("MinFontSize");
+            Variant curMax = label.Get("MaxFontSize");
+            _labelFontLimits[id] = (
+                curMin.VariantType == Variant.Type.Int ? curMin.AsInt32() : null,
+                curMax.VariantType == Variant.Type.Int ? curMax.AsInt32() : null);
+        }
+        if (_labelFontLimits[id].Min.HasValue) label.Set("MinFontSize", minFont);
+        if (_labelFontLimits[id].Max.HasValue) label.Set("MaxFontSize", maxFont);
     }
 
     /// <summary>Sets a label's font size in portrait, keeping the game's own to put back in landscape.</summary>
@@ -411,10 +610,6 @@ internal sealed class PortraitLayout
         }
         label.AddThemeFontSizeOverride("font_size", size);
     }
-
-    /// <summary>The game's own font size of a label portrait may have changed.</summary>
-    private int GameFontSize(Control label) =>
-        _fontSizes.TryGetValue(label.GetInstanceId(), out (bool HadOverride, int Size) font) ? font.Size : label.GetThemeFontSize("font_size");
 
     private void LayoutMainMenuPortrait(NMainMenu mainMenu, float capHeight)
     {
@@ -445,8 +640,8 @@ internal sealed class PortraitLayout
             buttons.OffsetRight = MenuButtonWidth / 2f;
             buttons.OffsetTop = MenuButtonsTop;
             buttons.OffsetBottom = MenuButtonsBottom;
-            // The main menu's buttons were tiny: each entry is a 44 point row across the middle of the
-            // screen with its text at about 17 points (the game's 32 is 11 points on a 375 point wide phone).
+            // Each entry is a 44 point row across the middle of the screen with its text at about 17 points
+            // (the game's 32 is 11 points on a 375 point wide phone).
             foreach (Control button in buttons.GetChildren().OfType<Control>())
             {
                 Capture(button, captureVisible: false);
@@ -541,6 +736,7 @@ internal sealed class PortraitLayout
     /// </summary>
     private void LayoutSettingsPortrait(NSettingsScreen settings, float capHeight)
     {
+        _portraitSettings.Add(settings.GetInstanceId());
         bool inRun = settings.GetType().GetField("_isInRun", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(settings) is true;
         float tabsTop = inRun ? capHeight + PortraitBands.RunContentTop + 12f : capHeight + 24f;
         if (settings.GetNodeOrNull<Control>("SettingsTabManager") is { } tabManager)
@@ -568,8 +764,7 @@ internal sealed class PortraitLayout
                 {
                     Capture(tab, captureVisible: false);
                     tab.CustomMinimumSize = new Vector2(244f, SettingsTabHeight);
-                    float pad = (PortraitBands.MinTarget - SettingsTabHeight) / 2f;
-                    PhoneHitArea.Grow(tab, 0f, pad, 0f, pad);
+                    LandscapeSafeArea.EnsureHitPad(tab, 0f, PortraitBands.MinTarget, _hitTargets, _hitHolders);
                     if (tab.GetNodeOrNull<Control>("Label") is { } tabLabel) SetFontSize(tabLabel, SettingsTabFontSize);
                 }
             }
@@ -599,6 +794,7 @@ internal sealed class PortraitLayout
                     panel.PivotOffset = Vector2.Zero;
                     float fit = SettingsRowsWidth / inputWidth;
                     panel.Scale = new Vector2(fit, fit);
+                    GrowSettingsTargets(panel);
                     continue;
                 }
                 Capture(panel, captureVisible: false);
@@ -613,6 +809,7 @@ internal sealed class PortraitLayout
                     Capture(content, captureVisible: false);
                     content.CustomMinimumSize = new Vector2(panelWidth, 0f);
                 }
+                ConstrainLanguageLineLabel(panel, panelWidth);
                 GrowSettingsTargets(panel);
             }
         }
@@ -641,7 +838,7 @@ internal sealed class PortraitLayout
     /// The game scrolls a panel by its own height, not its drawn one: a spacer at the end of a scaled panel's rows makes the
     /// panel as tall to the scroll as its rows are drawn, so the last row can be scrolled into view.
     /// </summary>
-    private static void UpdateSettingsScrollRoom(NSettingsScreen settings)
+    private static void UpdateSettingsScrollRoom(NSettingsScreen settings, bool forceRefresh = true)
     {
         if (settings.GetNodeOrNull<Control>(SettingsClipperPath) is not { } clipper) return;
         foreach (Node child in clipper.GetChildren())
@@ -661,28 +858,58 @@ internal sealed class PortraitLayout
             foreach (Node row in content.GetChildren())
             {
                 if (row == spacer || row is not Control control || !control.Visible) continue;
-                rows += control.GetCombinedMinimumSize().Y;
+                rows += Math.Max(control.Size.Y, control.GetCombinedMinimumSize().Y);
                 count++;
             }
             rows += Math.Max(0, count - 1) * content.GetThemeConstant("separation");
             float room = MathF.Ceiling(rows * (SettingsScale - 1f));
-            if (Math.Abs(spacer.CustomMinimumSize.Y - room) > 0.5f) spacer.CustomMinimumSize = new Vector2(0f, room);
-            panel.Call(NSettingsPanel.MethodName.RefreshSize);
+            bool changed = Math.Abs(spacer.CustomMinimumSize.Y - room) > 0.5f;
+            if (changed) spacer.CustomMinimumSize = new Vector2(0f, room);
+            if (forceRefresh || changed || panel.Size.Y < content.GetCombinedMinimumSize().Y - 0.5f)
+                panel.Call(NSettingsPanel.MethodName.RefreshSize);
         }
     }
 
-    /// <summary>Gives each of a scaled panel's touch targets a touch area of 44 points as drawn, where its picture is smaller.</summary>
-    private static void GrowSettingsTargets(Control panel)
+    /// <summary>
+    /// LanguageLine is a MarginContainer where Label fills the full width behind the 320-wide right-aligned dropdown anchor;
+    /// in a run the longer "(main menu only)" caption runs under the dropdown unless constrained to the left column.
+    /// </summary>
+    private void ConstrainLanguageLineLabel(Control panel, float panelWidth)
     {
-        float min = PortraitBands.MinTarget / SettingsScale;
+        if (panel.GetNodeOrNull<Control>("VBoxContainer/LanguageLine") is not { } line ||
+            line.GetNodeOrNull<RichTextLabel>("Label") is not { } label)
+            return;
+        float dropdownWidth = line.GetNodeOrNull<Control>("DisplayDropdownAnchor") is { } anchor
+            ? Math.Max(anchor.Size.X, anchor.CustomMinimumSize.X)
+            : 320f;
+        if (dropdownWidth < 1f) dropdownWidth = 320f;
+        float maxLabelWidth = MathF.Floor(Math.Max(180f, panelWidth - 24f - dropdownWidth - 14f));
+        Capture(label, captureVisible: false);
+        label.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+        label.CustomMinimumSize = new Vector2(maxLabelWidth, 64f);
+        ulong id = label.GetInstanceId();
+        if (!_richWrapModes.ContainsKey(id)) _richWrapModes[id] = label.AutowrapMode;
+        label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        SetLabelFontLimits(label, SettingsLanguageMinFont, SettingsLanguageMaxFont);
+        if (label.IsInsideTree() && label.HasMethod("RefreshSize"))
+            label.Call("RefreshSize");
+    }
+
+    /// <summary>Gives each of a panel's touch targets a touch area of 44 points as drawn, including container buttons.</summary>
+    private void GrowSettingsTargets(Control panel)
+    {
         foreach (Node node in Traverse(panel))
         {
-            if (node is not Control control || !PortraitAudit.IsTouchTarget(control) || PhoneHitArea.IsContainer(control)) continue;
-            Vector2 size = control.Size;
-            if (size.X <= 0f || size.Y <= 0f) continue;
-            float padX = Math.Max(0f, (min - size.X) / 2f);
-            float padY = Math.Max(0f, (min - size.Y) / 2f);
-            if (padX > 0f || padY > 0f) PhoneHitArea.Grow(control, padX, padY, padX, padY);
+            if (PhoneHitArea.IsPadNode(node)) continue;
+            if (node is Control control && PortraitAudit.IsTouchTarget(control))
+            {
+                LandscapeSafeArea.EnsureHitPad(
+                    control,
+                    PortraitBands.MinTarget,
+                    PortraitBands.MinTarget,
+                    _hitTargets,
+                    _hitHolders);
+            }
         }
     }
 
@@ -709,7 +936,7 @@ internal sealed class PortraitLayout
     /// <summary>
     /// In a run the game slides the top bar and the relics up out of view while the pause menu, Settings or the compendium is
     /// open (and while a player's details are open in a lobby). The top bar's slide is a desktop bar's height, so in portrait it
-    /// stopped in the notch's band over the relics. Portrait keeps both where the fight puts them on
+    /// would stop in the notch's band over the relics. Portrait keeps both where the fight puts them on
     /// every screen; their buttons close the open screen first, as they do in a fight.
     /// </summary>
     private void KeepRunBarsInPlace()
@@ -796,30 +1023,33 @@ internal sealed class PortraitLayout
             {
                 if (topBar.GetNodeOrNull<Control>(btnName) is not { } btn) continue;
                 Capture(btn, captureVisible: false);
-                btn.CustomMinimumSize = new Vector2(TopBarButtonWidth, 80f);
+                btn.CustomMinimumSize = new Vector2(TopBarButtonWidth, 100f);
                 if (btn.IsClass("MarginContainer"))
                 {
-                    // Map and settings are margin containers to the engine (their script class derives from a plain
-                    // control, so a C# type test would miss them): the picture fills the box inside the margins. The box
-                    // stays 64 units wide, as the game has it: the game turns and scales the picture around a pivot fixed
-                    // for that width, so a wider box swings the picture off its place (the gear spins while it is touched).
-                    int spare = (int)TopBarButtonWidth - 64;
-                    btn.AddThemeConstantOverride("margin_left", spare / 2);
-                    btn.AddThemeConstantOverride("margin_right", spare - spare / 2);
-                    btn.AddThemeConstantOverride("margin_top", 8 + rise);
-                    btn.AddThemeConstantOverride("margin_bottom", 8);
+                    // Keep the inner 64x64 box centered so the game's hover/spin pivot on Icon stays centered,
+                    // and scale the wrapper Control around its center to enlarge the drawn icon.
+                    int spareX = (int)TopBarButtonWidth - 64;
+                    int spareY = (int)(TopBarRowHeight - TopBarRowInset) - 64;
+                    btn.AddThemeConstantOverride("margin_left", spareX / 2);
+                    btn.AddThemeConstantOverride("margin_right", spareX - spareX / 2);
+                    btn.AddThemeConstantOverride("margin_top", spareY / 2 + rise);
+                    btn.AddThemeConstantOverride("margin_bottom", spareY - spareY / 2);
+                    if (btn.GetNodeOrNull<Control>("Control") is { } iconBox)
+                    {
+                        Capture(iconBox, captureVisible: false);
+                        iconBox.PivotOffset = new Vector2(32f, 32f);
+                        iconBox.Scale = new Vector2(TopBarRightIconScale, TopBarRightIconScale);
+                    }
                 }
                 else if (btn.GetNodeOrNull<Control>("Control") is { } pictureBox)
                 {
                     // Deck: the picture is centred in a box that fills the button.
                     Capture(pictureBox, captureVisible: false);
                     pictureBox.OffsetTop = rise;
+                    pictureBox.PivotOffset = new Vector2(TopBarButtonWidth * 0.5f, (TopBarRowHeight - TopBarRowInset) * 0.5f);
+                    pictureBox.Scale = new Vector2(TopBarDeckIconScale, TopBarDeckIconScale);
                     if (btn.GetNodeOrNull<Control>("DeckCardCount") is { } deckCount)
-                    {
-                        // The deck's card count is under 10 points. By its font, not its scale: the game animates
-                        // the label's scale whenever the count changes, which would put a scale of ours back to 1.
-                        SetFontSize(deckCount, (int)MathF.Round(GameFontSize(deckCount) * 1.2f));
-                    }
+                        SetFontSize(deckCount, TopBarDeckCountFontSize);
                 }
             }
         }
@@ -833,46 +1063,64 @@ internal sealed class PortraitLayout
             leftBox.OffsetRight = -(rightWidth + 18f);
             leftBox.OffsetTop = rowTop;
             leftBox.OffsetBottom = rowBottom;
-            leftBox.AddThemeConstantOverride("separation", 8);
+            leftBox.AddThemeConstantOverride("separation", 14);
+
+            float badgeRoom = 0f;
+            if (topBar.GetNodeOrNull<Control>("%TopBarPortraitTip") is { } portraitTip)
+            {
+                Capture(portraitTip, captureVisible: false);
+                portraitTip.CustomMinimumSize = new Vector2(88f, 88f);
+                LandscapeSafeArea.EnsureHitPad(portraitTip, PortraitBands.MinTarget, PortraitBands.MinTarget, _hitTargets, _hitHolders, clampTopToZero: true);
+                if (topBar.GetNodeOrNull<Control>("%AscensionIcon") is { } ascensionIcon)
+                {
+                    Capture(ascensionIcon, captureVisible: false);
+                    ascensionIcon.AnchorLeft = 1f;
+                    ascensionIcon.AnchorRight = 1f;
+                    ascensionIcon.AnchorTop = 0.5f;
+                    ascensionIcon.AnchorBottom = 0.5f;
+                    ascensionIcon.OffsetLeft = AscensionBadgeGap;
+                    ascensionIcon.OffsetRight = AscensionBadgeGap + AscensionBadgeSize;
+                    ascensionIcon.OffsetTop = -AscensionBadgeSize * 0.5f;
+                    ascensionIcon.OffsetBottom = AscensionBadgeSize * 0.5f;
+                    ascensionIcon.PivotOffset = new Vector2(0f, AscensionBadgeSize * 0.5f);
+                    ascensionIcon.Scale = new Vector2(AscensionBadgeScale, AscensionBadgeScale);
+                    if (ascensionIcon.Visible) badgeRoom = AscensionBadgeGap + AscensionBadgeSize * AscensionBadgeScale;
+                    if (topBar.GetNodeOrNull<Control>("%AscensionLabel") is { } ascensionLabel)
+                    {
+                        Capture(ascensionLabel, captureVisible: false);
+                        ascensionLabel.OffsetLeft = 2f;
+                        ascensionLabel.OffsetRight = -2f;
+                        ascensionLabel.OffsetTop = 0f;
+                        ascensionLabel.OffsetBottom = 0f;
+                        SetFontSize(ascensionLabel, AscensionLabelMaxFont);
+                        SetLabelFontLimits(ascensionLabel, AscensionLabelMinFont, AscensionLabelMaxFont);
+                    }
+                }
+            }
 
             if (leftBox.GetNodeOrNull<Control>("PortraitContainer") is { } portraitContainer)
             {
                 Capture(portraitContainer, captureVisible: false);
-                portraitContainer.AddThemeConstantOverride("margin_left", 2);
-                portraitContainer.AddThemeConstantOverride("margin_top", 4 + rise);
-                // Room on the right for the character tip's touch area (below).
-                portraitContainer.AddThemeConstantOverride("margin_right", 38);
-                portraitContainer.AddThemeConstantOverride("margin_bottom", 4);
-            }
-
-            if (topBar.GetNodeOrNull<Control>("%TopBarPortraitTip") is { } portraitTip)
-            {
-                Capture(portraitTip, captureVisible: false);
-                portraitTip.CustomMinimumSize = new Vector2(72f, 72f);
-                PhoneHitArea.Grow(portraitTip, 2f, 4f + TopBarTouchRise, 36f, 4f);
-                if (topBar.GetNodeOrNull<Control>("%AscensionIcon") is { } ascensionIcon)
-                {
-                    // The ascension number is 7 points: as large as the badge can be without covering the character.
-                    Capture(ascensionIcon, captureVisible: false);
-                    ascensionIcon.PivotOffset = ascensionIcon.Size;
-                    ascensionIcon.Scale = new Vector2(1.3f, 1.3f);
-                }
+                portraitContainer.AddThemeConstantOverride("margin_left", 12);
+                portraitContainer.AddThemeConstantOverride("margin_top", 8 + rise);
+                portraitContainer.AddThemeConstantOverride("margin_right", 16 + (int)MathF.Ceiling(badgeRoom));
+                portraitContainer.AddThemeConstantOverride("margin_bottom", 8);
             }
 
             if (topBar.GetNodeOrNull<Control>("%TopBarHp") is { } hpBox)
             {
                 Capture(hpBox, captureVisible: false);
-                hpBox.AddThemeConstantOverride("separation", 2);
+                hpBox.AddThemeConstantOverride("separation", 4);
                 if (hpBox.GetNodeOrNull<Control>("HpIcon") is { } hpIcon)
                 {
                     Capture(hpIcon, captureVisible: false);
-                    hpIcon.CustomMinimumSize = new Vector2(TopBarIconWidth, 80f);
+                    hpIcon.CustomMinimumSize = new Vector2(TopBarIconWidth, 100f);
                     hpIcon.SizeFlagsVertical = Control.SizeFlags.ShrinkEnd;
                 }
                 if (topBar.GetNodeOrNull<Control>("%HpLabel") is { } hpLabel)
                 {
                     Capture(hpLabel, captureVisible: false);
-                    hpLabel.CustomMinimumSize = new Vector2(0f, 80f);
+                    hpLabel.CustomMinimumSize = new Vector2(0f, 100f);
                     hpLabel.SizeFlagsVertical = Control.SizeFlags.ShrinkEnd;
                     SetFontSize(hpLabel, TopBarNumberFontSize);
                 }
@@ -881,8 +1129,8 @@ internal sealed class PortraitLayout
             if (topBar.GetNodeOrNull<Control>("%TopBarGold") is { } goldBox)
             {
                 Capture(goldBox, captureVisible: false);
-                goldBox.AddThemeConstantOverride("separation", 2);
-                goldBox.CustomMinimumSize = new Vector2(PortraitBands.MinTarget, 80f);
+                goldBox.AddThemeConstantOverride("separation", 4);
+                goldBox.CustomMinimumSize = new Vector2(PortraitBands.MinTarget, 100f);
                 if (goldBox.GetNodeOrNull<Control>("Spacer") is { } spacer)
                 {
                     Capture(spacer, captureVisible: true);
@@ -891,19 +1139,20 @@ internal sealed class PortraitLayout
                 if (goldBox.GetNodeOrNull<Control>("GoldIcon") is { } goldIcon)
                 {
                     Capture(goldIcon, captureVisible: false);
-                    goldIcon.CustomMinimumSize = new Vector2(TopBarIconWidth, 80f);
+                    goldIcon.CustomMinimumSize = new Vector2(TopBarIconWidth, 100f);
                     goldIcon.SizeFlagsVertical = Control.SizeFlags.ShrinkEnd;
                 }
                 if (topBar.GetNodeOrNull<Control>("%GoldLabel") is { } goldLabel)
                 {
                     Capture(goldLabel, captureVisible: false);
-                    goldLabel.CustomMinimumSize = new Vector2(0f, 80f);
+                    goldLabel.CustomMinimumSize = new Vector2(0f, 100f);
                     goldLabel.SizeFlagsVertical = Control.SizeFlags.ShrinkEnd;
                     SetFontSize(goldLabel, TopBarNumberFontSize);
                 }
             }
 
-            // The potion tray leaves the row for its own row under it (see LayoutPotionRowPortrait).
+            // The potion tray (PotionMarginifier) and RoomIcons (floor and boss) leave the top bar's LeftAlignedStuff row and are
+            // reparented to the top bar itself, placed on a second line below it: the potions on the left, RoomIcons on the right.
             Control? potionRow = topBar.GetNodeOrNull<Control>(PotionRowName) ?? leftBox.GetNodeOrNull<Control>(PotionRowName);
             if (potionRow != null)
             {
@@ -944,67 +1193,91 @@ internal sealed class PortraitLayout
                 potionRow.ResetSize();
             }
 
-            if (topBar.GetNodeOrNull<Control>("%RoomIcons") is { } roomIcons)
-            {
-                var expandSpacer = leftBox.GetNodeOrNull<Control>(ExpandSpacerName);
-                if (expandSpacer == null)
-                {
-                    expandSpacer = new Control
-                    {
-                        Name = ExpandSpacerName,
-                        MouseFilter = Control.MouseFilterEnum.Ignore,
-                        SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-                    };
-                    leftBox.AddChild(expandSpacer);
-                }
-                expandSpacer.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-                expandSpacer.Visible = true;
-                int roomIndex = roomIcons.GetIndex();
-                if (expandSpacer.GetIndex() != roomIndex - 1)
-                    leftBox.MoveChild(expandSpacer, roomIndex);
+            if (leftBox.GetNodeOrNull<Control>(ExpandSpacerName) is { } oldSpacer)
+                oldSpacer.Visible = false;
 
+            Control? roomIcons = topBar.GetNodeOrNull<Control>("%RoomIcons") ?? leftBox.GetNodeOrNull<Control>("RoomIcons");
+            if (roomIcons != null)
+            {
                 Capture(roomIcons, captureVisible: false);
-                roomIcons.AddThemeConstantOverride("separation", 4);
+                if (roomIcons.GetParent() != topBar)
+                    roomIcons.Reparent(topBar, keepGlobalTransform: false);
+                roomIcons.AddThemeConstantOverride("separation", 22);
 
                 if (roomIcons.GetNodeOrNull<Control>("RoomIconResizer") is { } roomIconResizer)
                 {
                     Capture(roomIconResizer, captureVisible: true);
                     roomIconResizer.Visible = false;
                 }
-                if (topBar.GetNodeOrNull<Control>("%BossIcon") is { } bossIcon)
-                {
-                    // The game shows and hides this icon itself on every room, so it is left to the game. At a double boss it
-                    // hangs the second icon behind the first, reaching past the icon's own box, which at the end of this row
-                    // put it under the map button: give the box that room.
-                    Capture(bossIcon, captureVisible: false);
-                    bossIcon.AddThemeConstantOverride("margin_left", 12);
-                    bossIcon.AddThemeConstantOverride("margin_right", BossIconMarginRight + 12 + (int)MathF.Ceiling(SecondBossIconOverhang(bossIcon)));
-                    bossIcon.AddThemeConstantOverride("margin_top", -4 + rise);
-                }
                 if (topBar.GetNodeOrNull<Control>("%FloorIcon") is { } floorIcon)
                 {
                     Capture(floorIcon, captureVisible: false);
-                    floorIcon.AddThemeConstantOverride("separation", 2);
-                    floorIcon.CustomMinimumSize = new Vector2(96f, 0f);
+                    floorIcon.AddThemeConstantOverride("separation", 6);
+                    floorIcon.CustomMinimumSize = new Vector2(120f, 96f);
                     if (floorIcon.GetNodeOrNull<Control>("FloorIconPositioner") is { } floorPicture)
                     {
                         Capture(floorPicture, captureVisible: false);
-                        floorPicture.AddThemeConstantOverride("margin_top", -3 + rise);
+                        floorPicture.AddThemeConstantOverride("margin_top", 8);
+                        if (floorPicture.GetNodeOrNull<Control>("FloorInfoIcon") is { } floorTexture)
+                        {
+                            Capture(floorTexture, captureVisible: false);
+                            floorTexture.CustomMinimumSize = new Vector2(76f, 80f);
+                        }
                     }
                     if (topBar.GetNodeOrNull<Control>("%FloorNumLabel") is { } floorLabel)
                     {
                         Capture(floorLabel, captureVisible: false);
-                        floorLabel.SizeFlagsVertical = Control.SizeFlags.ShrinkEnd;
+                        floorLabel.CustomMinimumSize = new Vector2(0f, 96f);
+                        floorLabel.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
                         SetFontSize(floorLabel, TopBarNumberFontSize);
                     }
+                    LandscapeSafeArea.EnsureHitPad(floorIcon, PortraitBands.MinTarget, PortraitBands.MinTarget, _hitTargets, _hitHolders);
                 }
+                if (topBar.GetNodeOrNull<Control>("%BossIcon") is { } bossIcon)
+                {
+                    Capture(bossIcon, captureVisible: false);
+                    if (bossIcon.GetNodeOrNull<Control>("Icon") is { } bossTexture)
+                    {
+                        Capture(bossTexture, captureVisible: false);
+                        bossTexture.CustomMinimumSize = new Vector2(68f, 68f);
+                    }
+                    bossIcon.AddThemeConstantOverride("margin_left", 8);
+                    bossIcon.AddThemeConstantOverride("margin_right", BossIconMarginRight + 10 + (int)MathF.Ceiling(SecondBossIconOverhang(bossIcon)));
+                    bossIcon.AddThemeConstantOverride("margin_top", 12);
+                    bossIcon.AddThemeConstantOverride("margin_bottom", 12);
+                    LandscapeSafeArea.EnsureHitPad(bossIcon, PortraitBands.MinTarget, PortraitBands.MinTarget, _hitTargets, _hitHolders);
+                }
+
+                float roomRowTop = capHeight + TopBarRowHeight + 18f;
+                float roomRowHeight = 96f;
+                roomIcons.AnchorLeft = 1f;
+                roomIcons.AnchorRight = 1f;
+                roomIcons.AnchorTop = 0f;
+                roomIcons.AnchorBottom = 0f;
+                roomIcons.GrowHorizontal = Control.GrowDirection.Begin;
+                roomIcons.OffsetTop = roomRowTop;
+                roomIcons.OffsetBottom = roomRowTop + roomRowHeight;
+                roomIcons.OffsetRight = -24f;
+                roomIcons.OffsetLeft = -24f;
+                roomIcons.ResetSize();
+                float roomW = Math.Max(roomIcons.Size.X, roomIcons.GetCombinedMinimumSize().X);
+                roomIcons.OffsetLeft = -(24f + roomW);
+                roomIcons.OffsetRight = -24f;
+
+                Panel roomPill = EnsurePortraitRoomPill(topBar, roomIcons);
+                roomPill.AnchorLeft = 1f;
+                roomPill.AnchorRight = 1f;
+                roomPill.AnchorTop = 0f;
+                roomPill.AnchorBottom = 0f;
+                roomPill.OffsetLeft = -(24f + roomW + 16f);
+                roomPill.OffsetRight = -10f;
+                roomPill.OffsetTop = roomRowTop - 6f;
+                roomPill.OffsetBottom = roomRowTop + roomRowHeight + 6f;
+                roomPill.Visible = roomIcons.Visible;
             }
 
             if (topBar.GetNodeOrNull<Control>("%Modifiers") is { } modifiers)
-            {
-                Capture(modifiers, captureVisible: true);
                 modifiers.Visible = false;
-            }
         }
 
         if (topBar.GetNodeOrNull<Control>("GoldPopup") is { } goldPopup)
@@ -1029,17 +1302,61 @@ internal sealed class PortraitLayout
                     timer.Visible = false;
             };
         }
+        if (topBar.GetNodeOrNull<Control>("%AscensionIcon") is { } ascensionIcon)
+            ascensionIcon.VisibilityChanged += QueueApply;
+        if (topBar.GetNodeOrNull<Control>("%BossIcon") is { } bossIcon)
+            bossIcon.VisibilityChanged += QueueApply;
+        if (topBar.GetNodeOrNull<Control>("%RoomIcons") is { } roomIcons)
+            roomIcons.Resized += QueueApply;
         if (topBar.GetNodeOrNull<Control>("%BossIcon/Icon") is { } bossTexture)
         {
             // The second boss icon is added when an act with two bosses starts, and hidden again at the first of them.
             foreach (CanvasItem existing in bossTexture.GetChildren().OfType<CanvasItem>())
-                existing.VisibilityChanged += QueueApply;
+            {
+                if (PhoneHitArea.IsPadNode(existing)) continue;
+                if (_wiredBossChildren.Add(existing.GetInstanceId()))
+                    existing.VisibilityChanged += QueueApply;
+            }
             bossTexture.ChildEnteredTree += child =>
             {
-                if (child is CanvasItem item) item.VisibilityChanged += QueueApply;
+                if (PhoneHitArea.IsPadNode(child)) return;
+                if (child is CanvasItem item && _wiredBossChildren.Add(item.GetInstanceId()))
+                    item.VisibilityChanged += QueueApply;
                 QueueApply();
             };
         }
+    }
+
+    private static Panel EnsurePortraitRoomPill(Control topBar, Control roomIcons)
+    {
+        if (topBar.GetNodeOrNull<Panel>(RoomPillName) is { } existing)
+        {
+            if (existing.GetIndex() > roomIcons.GetIndex())
+                topBar.MoveChild(existing, roomIcons.GetIndex());
+            return existing;
+        }
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(24f / 255f, 37f / 255f, 45f / 255f, 0.72f),
+            BorderColor = new Color(118f / 255f, 146f / 255f, 162f / 255f, 0.35f),
+            BorderWidthLeft = 2,
+            BorderWidthTop = 2,
+            BorderWidthRight = 2,
+            BorderWidthBottom = 2,
+            CornerRadiusTopLeft = 22,
+            CornerRadiusTopRight = 22,
+            CornerRadiusBottomLeft = 22,
+            CornerRadiusBottomRight = 22,
+        };
+        var pill = new Panel
+        {
+            Name = RoomPillName,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        pill.AddThemeStyleboxOverride("panel", style);
+        topBar.AddChild(pill);
+        topBar.MoveChild(pill, roomIcons.GetIndex());
+        return pill;
     }
 
     /// <summary>How far a shown second boss icon reaches past the right edge of the first one, zero when there is none.</summary>
@@ -1049,7 +1366,7 @@ internal sealed class PortraitLayout
         float overhang = 0f;
         foreach (Control child in first.GetChildren().OfType<Control>())
         {
-            if (child.Name.ToString() == "Outline" || !child.Visible || child.IsQueuedForDeletion()) continue;
+            if (child.Name.ToString() == "Outline" || PhoneHitArea.IsPadNode(child) || !child.Visible || child.IsQueuedForDeletion()) continue;
             overhang = Math.Max(overhang, child.Position.X + child.Size.X * child.Scale.X - first.Size.X);
         }
         return overhang;
@@ -1067,7 +1384,7 @@ internal sealed class PortraitLayout
                 holders.Add(holder);
         }
 
-        float holderSize = PotionSlotSize;
+        float holderSize = holders.Count >= 6 ? 114f : PotionSlotSize;
         holdersBox.AddThemeConstantOverride("separation", 4);
 
         foreach (Control holder in holders)
@@ -1135,7 +1452,8 @@ internal sealed class PortraitLayout
         Capture(inventory, captureVisible: false);
         SaveRelicOriginalPos(inventory);
 
-        float topY = capHeight + PortraitBands.TopBarHeight + 14f;
+        float topY = capHeight + PortraitBands.TopBarHeight + PortraitCombatMath.RelicBandTopGap;
+        float bandHeight = PortraitCombatMath.ComputeRelicBandHeight(GetRelicHolders(inventory).Count);
         inventory.AnchorLeft = 0f;
         inventory.AnchorRight = 1f;
         inventory.AnchorTop = 0f;
@@ -1143,7 +1461,7 @@ internal sealed class PortraitLayout
         inventory.OffsetLeft = 20f;
         inventory.OffsetRight = -20f;
         inventory.OffsetTop = topY;
-        inventory.OffsetBottom = topY + 2f * PortraitRelicSize + 16f;
+        inventory.OffsetBottom = topY + Math.Max(0f, bandHeight - PortraitCombatMath.RelicBandTopGap);
         inventory.AddThemeConstantOverride("h_separation", 8);
         inventory.AddThemeConstantOverride("v_separation", 8);
 
@@ -1153,6 +1471,28 @@ internal sealed class PortraitLayout
             inventory.Position = portraitOrigin;
 
         RefreshRelicPagingPortrait(inventory);
+    }
+
+    internal static float ActiveRelicBandHeight(Window? root) =>
+        _instance != null && root != null && GodotObject.IsInstanceValid(root)
+            ? _instance.CurrentRelicBandHeight(root)
+            : PortraitBands.RelicBandHeight;
+
+    private float CurrentRelicBandHeight(Window root)
+    {
+        if (_runRelicsId != 0 && GodotObject.InstanceFromId(_runRelicsId) is FlowContainer cached &&
+            GodotObject.IsInstanceValid(cached) && cached.IsInsideTree())
+            return PortraitCombatMath.ComputeRelicBandHeight(GetRelicHolders(cached).Count);
+
+        foreach (Node node in Traverse(root))
+        {
+            if (node is FlowContainer flow && flow.GetType().FullName == RelicInventoryTypeName)
+            {
+                _runRelicsId = flow.GetInstanceId();
+                return PortraitCombatMath.ComputeRelicBandHeight(GetRelicHolders(flow).Count);
+            }
+        }
+        return PortraitBands.RelicBandHeight;
     }
 
     private void WireRelicInventorySignals(FlowContainer inventory)
@@ -1345,7 +1685,17 @@ internal sealed class PortraitLayout
             if (!GodotObject.IsInstanceIdValid(id)) dead.Add(id);
         foreach (ulong id in dead) _snapshots.Remove(id);
         foreach (ulong id in _fontSizes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _fontSizes.Remove(id);
+        foreach (ulong id in _labelFontLimits.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _labelFontLimits.Remove(id);
+        foreach (ulong id in _richWrapModes.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _richWrapModes.Remove(id);
+        _hitTargets.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _hitHolders.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _wiredMenuLabels.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _portraitSettings.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _wiredTopBars.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _wiredBossChildren.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _wiredInventories.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _wiredPotionHolders.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        MapRouteContrast.PruneDead();
 
         dead.Clear();
         foreach (ulong id in _relicOriginalPos.Keys)
@@ -1355,6 +1705,15 @@ internal sealed class PortraitLayout
             _relicOriginalPos.Remove(id);
             _relicPages.Remove(id);
         }
+        _landscapeCombat.PruneDead();
+        _landscapeTopBar.PruneDead();
+        _landscapeMap.PruneDead();
+        _landscapeBetween.PruneDead();
+        _landscapeMenu.PruneDead();
+        _landscapeOverlays.PruneDead();
+        _landscapeGameOver.PruneDead();
+        _landscapeFtues.PruneDead();
+        _landscapeArchive.PruneDead();
         _combat.PruneDead();
         _between.PruneDead();
         _fit.PruneDead();

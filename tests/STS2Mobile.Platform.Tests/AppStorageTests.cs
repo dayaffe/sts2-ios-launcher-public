@@ -57,7 +57,6 @@ public sealed class AppStorageTests : IDisposable
         Assert.False(File.Exists(Path.Combine(Caches, BundleId, "functions.data")));
         Assert.False(Directory.Exists(Path.Combine(Caches, "com.apple.metal")));
 
-        // Everything else stays untouched.
         Assert.True(File.Exists(Path.Combine(Docs, "game", "FullGame.pck")));
         Assert.True(File.Exists(Path.Combine(Docs, "steam", "76561198000000001", "profile.save")));
         Assert.True(File.Exists(Path.Combine(Docs, "mod-inputs", "ModA", "ModA.json")));

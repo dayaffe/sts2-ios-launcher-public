@@ -8,8 +8,7 @@ using STS2Mobile.Steam.Network;
 namespace STS2Mobile.Launcher;
 
 /// <summary>
-/// Translates Steam Cloud transfer and listing exceptions into clear, actionable messages for players
-/// without exposing signed URL paths or tokens.
+/// Turns Steam Cloud transfer and listing failures into messages that say what to do, without signed URL paths or tokens.
 /// </summary>
 public static class CloudDiagnostics
 {

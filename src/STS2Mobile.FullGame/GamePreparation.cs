@@ -64,7 +64,7 @@ internal static class GamePreparation
     {
         // A download under way: what is there so far is not a game, and the player carries on or starts again.
         if (File.Exists(folder + GameInstaller.RecordSuffix)) return new PreparationResult(PreparationStatus.NoGame);
-        // Files copied in, or kept from before this existed. A game has no business in the player's iCloud backup.
+        // Game files never belong in the player's iCloud backup, including ones copied in.
         if (Directory.Exists(folder)) DeviceStorage.ExcludeFromBackup(folder);
         // Test hook: a zip copied into Documents exercises the same importer as the Files picker. Whoever sets it has
         // answered the code question already.

@@ -29,20 +29,15 @@ public static class ToolsScreen
     public const string ShareGameLogLabel = "Share game log";
 
     public static string ClearShaderCacheQuestionFor(string device = "iPhone") =>
-        $"Clear the shader cache on this {device}?\nYour game files, saves, and mods stay untouched. The next time you open the app, it will re-warm effects (this takes a few minutes) so shaders compile cleanly without redownloading the game.";
+        $"Clear the shader cache on this {device}?\nYou will need to close and reopen the app. Preparing effects for the installed game takes a few minutes.";
 
-    public static Notice ShaderCacheCleared(string freedSize) => Notice.Success("Shader cache cleared",
-        $"Freed {freedSize}. Shaders will re-warm the next time you open the app. Your game files and saves stay untouched.");
-
-    public static Notice ShaderCacheClearFailed(Exception error) => Notice.Failure("Shader cache not cleared",
-        "The shader cache could not be cleared (" + error.GetType().Name + "). Try again.");
+    public static string ShaderCacheCleared(string freedSize) =>
+        $"Shader cache cleared. Freed {freedSize}. Close and reopen the app to prepare effects for the installed game.";
 
     private const string What = "Unlock all marks every card, relic, potion, monster, event and act as discovered, reveals every epoch on the timeline and opens every ascension, as the game's own unlock all command does. It changes the save profile the game opens with; with mods on, that is the game's separate saves for mods. Runs in progress are kept.";
 
     /// <summary>Send is the one way the unlocks reach another device's game.</summary>
     public const string CloudWarning = "If you play on a computer too and want to keep its progress, do not press Send to Steam Cloud after this: Send would replace the saves in Steam Cloud with these.";
-
-    public const string Question = "Unlock everything when the game starts next?\nYour saves are copied to a backup on this iPhone first. The game cannot undo Unlock all, and your progress in Steam Cloud stays as it is unless you press Send.\n" + CloudWarning;
 
     public static string QuestionFor(string device = "iPhone") =>
         $"Unlock everything when the game starts next?\nYour saves are copied to a backup on this {device} first. The game cannot undo Unlock all, and your progress in Steam Cloud stays as it is unless you press Send.\n" + CloudWarning;

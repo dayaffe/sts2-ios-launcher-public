@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/mono"))
@@ -48,12 +49,10 @@ def code_fixture():
 
 class RemovedAssemblyTests(unittest.TestCase):
     def test_what_is_only_named_in_strings_or_needed_stays(self):
-        # protobuf-net.Core asks for protobuf-net by name. The patcher needs Mono.Cecil, and not its symbol readers.
+        # protobuf-net.Core asks for protobuf-net by name, and the patcher needs Mono.Cecil.
         removed = check_mono_build.REMOVED_ASSEMBLIES
         self.assertNotIn("protobuf-net", removed)
         self.assertNotIn("Mono.Cecil", removed)
-        self.assertIn("Mono.Cecil.Mdb", removed)
-        self.assertIn("Mono.Cecil.Pdb", removed)
 
     def test_the_publish_gets_the_list_as_one_property(self):
         # A plain semicolon would end the -p: value on the command line.
@@ -491,6 +490,25 @@ class LibraryBuilderPackTests(unittest.TestCase):
         self.assertIn("sha512", spec["downloads"]["library-builder"])
 
 
+class UnsignedAppTests(unittest.TestCase):
+    def test_profiles_and_app_signature_resources_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            framework_signature = app / "Frameworks/Audio.framework/_CodeSignature/CodeResources"
+            framework_signature.parent.mkdir(parents=True)
+            framework_signature.touch()
+            facts = SimpleNamespace(app=app)
+            self.assertEqual(check_mono_build.unsigned_signing_files(facts), [])
+
+            (app / "_CodeSignature").mkdir()
+            (app / "CodeResources").symlink_to("_CodeSignature/CodeResources")
+            (app / "embedded.mobileprovision").touch()
+            (app / "Frameworks/nested.provisionprofile").touch()
+            self.assertCountEqual(check_mono_build.unsigned_signing_files(facts), [
+                "_CodeSignature", "CodeResources", "embedded.mobileprovision", "Frameworks/nested.provisionprofile",
+            ])
+
+
 class VersionSettingsTests(unittest.TestCase):
     def test_unset_keeps_the_exports_version(self):
         self.assertEqual(build_mono.version_settings({}), [])
@@ -503,6 +521,22 @@ class VersionSettingsTests(unittest.TestCase):
         for value in ("v0.2", "0.2-beta", "1.2.3.4", "1..2", "0.2 "):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 build_mono.version_settings({"STS2_APP_VERSION": value})
+
+
+class DeviceValuesTests(unittest.TestCase):
+    def test_device_values_that_could_change_other_build_settings_are_refused(self):
+        valid = {"team": "ABCDE12345", "dev_bundle_id": "org.example.dev", "device_udid": "0123-ABCD"}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".local").mkdir()
+            with patch.object(build_mono, "ROOT", root):
+                (root / ".local/device.json").write_text(json.dumps(valid))
+                self.assertEqual(build_mono.device_values("dev_bundle_id"), valid)
+                for key, value in (("team", "T CODE_SIGNING_ALLOWED=NO"), ("dev_bundle_id", "a.b OTHER=1"), ("device_udid", "x,name=Other")):
+                    with self.subTest(key=key):
+                        (root / ".local/device.json").write_text(json.dumps({**valid, key: value}))
+                        with self.assertRaisesRegex(ValueError, ".local/device.json"):
+                            build_mono.device_values("dev_bundle_id")
 
 
 if __name__ == "__main__":

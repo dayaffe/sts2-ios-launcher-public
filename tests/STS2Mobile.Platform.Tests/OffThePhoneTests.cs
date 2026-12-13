@@ -59,4 +59,66 @@ public class OffThePhoneTests
     [InlineData(-25299, false)] // errSecDuplicateItem
     public void KeychainUnlockedFallbackOnlyAllowsNoPasscodeStatuses(int status, bool expected) =>
         Assert.Equal(expected, AppleKeychain.IsPasscodeUnavailable(status));
+
+    [Fact]
+    public void KeychainTryReplaceDoesNotDeleteExistingItemOnAddErrorOrLockOnlyPasscodeUnavailable()
+    {
+        var calls = new List<string>();
+        Assert.Throws<InvalidOperationException>(() => AppleKeychain.TryReplaceCore(
+            "slot-0",
+            askOwner: true,
+            allowUnlockedFallback: true,
+            add: (account, askOwner) =>
+            {
+                calls.Add($"add:{account}:{askOwner}");
+                return -34018;
+            },
+            delete: account => calls.Add($"delete:{account}"),
+            out _));
+        Assert.Equal(["add:slot-0:True"], calls);
+
+        calls.Clear();
+        bool stored = AppleKeychain.TryReplaceCore(
+            "slot-1",
+            askOwner: true,
+            allowUnlockedFallback: false,
+            add: (account, askOwner) =>
+            {
+                calls.Add($"add:{account}:{askOwner}");
+                return -25291;
+            },
+            delete: account => calls.Add($"delete:{account}"),
+            out bool locked);
+        Assert.False(stored);
+        Assert.False(locked);
+        Assert.Equal(["add:slot-1:True"], calls);
+    }
+
+    [Fact]
+    public void KeychainTryReplaceDeletesOnlyOnDuplicateAndFallsBackWhenAllowed()
+    {
+        var calls = new List<string>();
+        bool exists = true;
+        bool stored = AppleKeychain.TryReplaceCore(
+            "slot-0",
+            askOwner: true,
+            allowUnlockedFallback: true,
+            add: (account, askOwner) =>
+            {
+                calls.Add($"add:{account}:{askOwner}");
+                if (askOwner) return -25291;
+                if (exists) return -25299;
+                exists = true;
+                return 0;
+            },
+            delete: account =>
+            {
+                calls.Add($"delete:{account}");
+                exists = false;
+            },
+            out bool locked);
+        Assert.True(stored);
+        Assert.False(locked);
+        Assert.Equal(["add:slot-0:True", "add:slot-0:False", "delete:slot-0", "add:slot-0:False"], calls);
+    }
 }

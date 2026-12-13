@@ -23,6 +23,8 @@ public static class SettingsScreen
     public static readonly string[] PresetOptionsWithCustom = ["Off", "Balanced", "Maximum", "Custom"];
     public static readonly string[] ResolutionOptions = ["100%", "83%", "67%"];
 
+    public const string HapticsButton = "In-game haptics";
+    public const string HapticsSubtitle = "Taptic feedback for cards, choices, purchases, and the map";
     public const string LowerIdleButton = "Lower FPS when idle";
     public const string CoolDownButton = "Cool down when hot";
     public const string LowerIdleSubtitle = "Drops to 30 fps while you are not touching the screen";
@@ -33,12 +35,15 @@ public static class SettingsScreen
     public static string CoolDownSubtitle(string device = "iPhone") =>
         $"Lowers frame rate when this {device} gets warm";
 
-    public static string DisplayFooter(PhoneGraphicsSettings settings) =>
+    public const string DisplayFooter =
+        "You can also switch Portrait Mode, Screen Fit, and Haptics live in-game under Settings > Graphics.";
+
+    public static string ScreenFitHelp(PhoneGraphicsSettings settings) =>
         settings.StartInPortrait
-            ? "Screen fit applies when playing in landscape. You can also switch Portrait Mode and Screen Fit live in-game under Settings > Graphics."
+            ? "Applies when playing in landscape. Safe area adds black side bars beside the notch or Dynamic Island; Full screen stretches edge-to-edge."
             : settings.ScreenFit == ScreenFit.FullScreen
-                ? "Full screen stretches landscape edge-to-edge across the entire display; HUD edges may sit near the notch or rounded corners. You can also switch live in-game under Settings > Graphics."
-                : "Safe area adds black side bars beside the notch or Dynamic Island so nothing at the edges is clipped. You can also switch live in-game under Settings > Graphics.";
+                ? "Full screen stretches landscape edge-to-edge across the entire display; HUD edges may sit near the notch or rounded corners."
+                : "Safe area adds black side bars beside the notch or Dynamic Island so nothing at the edges is clipped.";
 
     public static string[] BatteryPresetOptions(PhoneGraphicsSettings settings) =>
         settings.Preset == BatteryPreset.Custom ? PresetOptionsWithCustom : PresetOptions;
@@ -87,5 +92,6 @@ public static class SettingsScreen
     public static string Summary(LauncherAppearanceMode appearance, PhoneGraphicsSettings settings) =>
         $"Appearance {LauncherAppearance.Label(appearance)}, {(settings.StartInPortrait ? "Start in Portrait" : "Start in Landscape")}, "
         + $"Screen fit {(settings.ScreenFit == ScreenFit.FullScreen ? "Full screen" : "Safe area")}, "
+        + $"Haptics {(settings.HapticsEnabled ? "On" : "Off")}, "
         + $"Battery saver {settings.Preset}.";
 }

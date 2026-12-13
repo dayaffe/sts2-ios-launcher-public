@@ -32,8 +32,7 @@ public sealed partial class LauncherView
         _workshopSection = new VBoxContainer { Visible = false, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         _workshopSection.AddThemeConstantOverride("separation", 24);
 
-        // Search card
-        _workshopSearchCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _workshopSearchCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Pass };
         _workshopSearchCard.AddThemeStyleboxOverride("panel", LauncherTheme.CardBox(padX: 28, padY: 24));
         var searchBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         searchBox.AddThemeConstantOverride("separation", 18);

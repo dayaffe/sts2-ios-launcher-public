@@ -13,7 +13,8 @@ public sealed record PatchOutcome(string Name, bool Required, bool Applied, stri
 
 /// <summary>
 /// Which build of the game is in the folder: <c>Documents/game/installed.json</c>, written when a download finishes and updated by
-/// preparation with how the patches went. An install from before the file existed is recognised by its <c>release_info.json</c>.
+/// preparation with how the patches went. A folder with no readable <c>installed.json</c> (such as one the simulator tool copies in)
+/// is recognised by its <c>release_info.json</c>.
 /// </summary>
 /// <param name="Branch">Steam's branch it came from (<see cref="NormalBranch"/> or <see cref="BetaBranch"/>), or empty if not known.</param>
 /// <param name="Manifest">The depot manifest it came from; 0 if not known.</param>
@@ -41,7 +42,7 @@ public sealed record InstalledBuild(string Branch, ulong Manifest, uint Build, s
         _ => "",
     };
 
-    /// <summary>The record in the folder, or one made from its <c>release_info.json</c> for an older install, or null with neither.</summary>
+    /// <summary>The record in the folder, or one made from its <c>release_info.json</c> when it has no record, or null with neither.</summary>
     public static InstalledBuild? Read(string gameFolder)
     {
         string path = Path.Combine(gameFolder, FileName);

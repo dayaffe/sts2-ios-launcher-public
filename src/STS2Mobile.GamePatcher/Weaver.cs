@@ -10,7 +10,7 @@ public sealed class WeaveException(string message) : Exception(message);
 /// <summary>One prefix or postfix woven into a game method.</summary>
 public sealed record WovenPatch(string Target, string Kind, string Patch);
 
-/// <summary>What weaving one mod did, for the staging profile.</summary>
+/// <summary>What weaving one mod did, for the patch report and the mod catalog.</summary>
 public sealed record WeaveReport(string ModId, IReadOnlyList<WovenPatch> Patches, IReadOnlyList<string> SteamworksCalls);
 
 /// <summary>
@@ -54,7 +54,7 @@ public sealed class Weaver
         _gameTypes = CecilWalk.Flatten(game.MainModule.Types).ToDictionary(t => t.FullName, StringComparer.Ordinal);
     }
 
-    /// <summary>Weaves one mod. The returned assembly is the mod copy to compile into the app.</summary>
+    /// <summary>Weaves one mod. The returned assembly is the mod copy written beside the prepared game.</summary>
     public (AssemblyDefinition Mod, WeaveReport Report) Weave(string id, AssemblyDefinition mod, string sourceSha256)
     {
         var module = mod.MainModule;

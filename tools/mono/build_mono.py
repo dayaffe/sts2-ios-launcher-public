@@ -4,7 +4,8 @@ The app holds no game file: a main pack of host files and none of the game's ass
 folder.
 
 Output goes to analysis/full-game-mono. The build has its own copy of the sources and its own package folder, because it
-needs a different GodotSharp.dll from the export's. It always publishes from scratch: a stale AOT output is silently reused.
+needs a different GodotSharp.dll from the export's. A publish starts from scratch, since a stale AOT output would otherwise be
+reused without notice; --reuse-publish skips the publish, and --host-only swaps the game host into the last one.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -30,6 +32,7 @@ import godot_pack  # noqa: E402
 import mono_library as library  # noqa: E402
 import pinvoke_table  # noqa: E402
 import scan_no_game_files  # noqa: E402
+import xcode_local  # noqa: E402
 from dotnet_environment import dotnet_environment  # noqa: E402
 from hashing import sha256_file  # noqa: E402
 
@@ -38,6 +41,7 @@ LOG_PREFIX = "mono"
 OUT = check_mono_build.OUT
 TREE, PACKAGES, PUBLISH, EXPORT = OUT / "tree", OUT / "packages", OUT / "publish", OUT / "export"
 PATCHED_LIBRARY, APP, IPA = OUT / "STS2Mobile.FullGame", OUT / "FullGame.app", OUT / "FullGame.ipa"
+UNSIGNED_PRODUCTS = OUT / "unsigned-products"
 PUBLISH_LOG = LOGS / f"{LOG_PREFIX}-publish.log"
 # What the last publish was built from, apart from the interpreted game host (--host-only).
 PUBLISH_INPUTS = OUT / "publish-inputs.json"
@@ -123,7 +127,7 @@ def signing_arguments(unsigned: bool) -> list[str]:
             "iphoneos",
             "ARCHS=arm64",
             "ONLY_ACTIVE_ARCH=YES",
-            f"CONFIGURATION_BUILD_DIR={OUT / 'xcode/Build/Products/Release-iphoneos'}",
+            f"CONFIGURATION_BUILD_DIR={UNSIGNED_PRODUCTS}",
             "CODE_SIGNING_ALLOWED=NO",
             "CODE_SIGNING_REQUIRED=NO",
             "DEVELOPMENT_TEAM=",
@@ -151,7 +155,7 @@ def signing_arguments(unsigned: bool) -> list[str]:
 
 
 def device_available(udid: str) -> bool:
-    """Whether devicectl sees the iPhone connected now. When it cannot tell, the iPhone is named as before."""
+    """Whether devicectl sees the iPhone connected. When it cannot tell, the build names the iPhone as its destination."""
     out = OUT / "devicectl-devices.json"
     try:
         subprocess.run(["xcrun", "devicectl", "list", "devices", "--json-output", str(out)], check=True,
@@ -172,6 +176,12 @@ def device_values(bundle_key: str) -> dict:
     values = json.loads(device.read_text())
     if not values.get("team") or not values.get(bundle_key):
         raise ValueError(f".local/device.json needs team and {bundle_key}.")
+    try:
+        xcode_local.validate({"bundle": str(values[bundle_key]), "team": str(values["team"])})
+    except ValueError as error:
+        raise ValueError(f".local/device.json: {error}") from None
+    if "device_udid" in values and not re.fullmatch(r"[0-9A-Fa-f-]{1,64}", str(values["device_udid"])):
+        raise ValueError(".local/device.json: Invalid device_udid")
     return values
 
 
@@ -308,8 +318,8 @@ def swap_host() -> None:
         f"#include <stdint.h>\n{marker}uint8_t {name}_data[] __attribute__((aligned(16))) = {{\n{rows}\n}};\n"
         f"const uint32_t {name}_data_len = {len(data)};\n"
     )
-    # The resource table registers each assembly with its size as a literal of its own: a host larger than the published one was
-    # read cut short, and Mono refused it ("could not be loaded").
+    # The resource table registers each assembly with its size as a literal of its own: otherwise a host larger than the
+    # published one would be read cut short and Mono would refuse it ("could not be loaded").
     table = directory / "mono-bundled-source.c"
     define = f"#define {name}_data_len_val "
     lines = table.read_text().splitlines(keepends=True)
@@ -451,7 +461,8 @@ def build_app(unsigned: bool) -> None:
     ]
     run(command, "xcode", cwd=EXPORT, log=log)
     shutil.rmtree(APP, ignore_errors=True)
-    clone(OUT / "xcode/Build/Products/Release-iphoneos/FullGame.app", APP)
+    products = UNSIGNED_PRODUCTS if unsigned else OUT / "xcode/Build/Products/Release-iphoneos"
+    clone(products / "FullGame.app", APP)
 
 
 def write_main_pack(host_pack: Path, output: Path) -> None:
@@ -496,7 +507,8 @@ def main() -> None:
     options = parser.parse_args()
     if options.host_only and options.reuse_publish:
         raise ValueError("--host-only is for test builds; leave out --reuse-publish.")
-    signing_arguments(options.unsigned)  # stop now, not after the publish, when signing values are missing
+    # Stop now, not after the publish, when signing values are missing.
+    signing_arguments(options.unsigned)
     check_prerequisites()
     if options.host_only:
         swap_host()

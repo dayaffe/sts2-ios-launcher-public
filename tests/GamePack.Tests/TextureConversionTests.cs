@@ -14,7 +14,7 @@ public sealed class TextureConversionTests : IDisposable
     /// to the encoder, but not a missing -ffp-contract=off: these bytes stay the same without it. Only InstalledGameTests catches that.
     /// The texture profile id is written into the overlay manifest, so a new game version's id changes it too.
     /// </summary>
-    private const string MadeUpTexturesSha256 = "f511a3b4999f5679ef62ac14f7ba844946ca82f5e070610733f4131438f606bd";
+    private const string MadeUpTexturesSha256 = "4e87fe8c2a1865d8c43664d4d220edc9ae4b4ed7d335044642334635007aac20";
     private static readonly TextureConversionOptions Small = new(Workers: 2, LargeThreads: 2, BatchBytes: 64 * 1024, LargeBytes: 48 * 1024);
     private readonly string _work = Directory.CreateTempSubdirectory("texture-conversion-").FullName;
     private readonly string _folder;

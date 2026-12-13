@@ -70,9 +70,10 @@ public sealed partial class ModImportFlow : Node
     public override void _Process(double delta)
     {
         if (_installing || (!_picking && NModalContainer.Instance == null)) return;
-        var result = FilesPicker.Poll(out string? path);
-        if (result == FilesPickerResult.Nothing) return;
         bool picking = _picking;
+        string? path;
+        var result = picking ? FilesPicker.Poll(out path) : FilesPicker.PollIncoming(out path);
+        if (result == FilesPickerResult.Nothing) return;
         _picking = false;
         if (result == FilesPickerResult.Picked) Report(InstallAsync(path!), "Mod import");
         else if (result == FilesPickerResult.Failed)

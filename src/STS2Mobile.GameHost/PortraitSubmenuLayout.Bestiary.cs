@@ -8,7 +8,7 @@ internal static partial class PortraitSubmenuLayout
     public const string BestiaryTypeName = Ns + "Bestiary.NBestiary";
 
     /// <summary>
-    /// The bestiary at 740, drawn at 1.46 (at the canvas's 1080 it was drawn at 1.0), so the list's
+    /// The bestiary at 740, drawn at 1.46 (at the canvas's 1080 it would be drawn at 1.0), so the list's
     /// 24 unit names read at 12.2 points, the stats' 28 unit text (drawn at 1.1 more) at 15.6 and the monster's name at 24.
     /// A unit is 0.507 points; 44 points are 87 units.
     /// </summary>
@@ -109,7 +109,7 @@ internal static partial class PortraitSubmenuLayout
 
         // The mode button stands over the back button, whose place is the window's (its _showPos, on the canvas): on a
         // screen drawn larger it sits lower than the 354 units the corner buttons use.
-        float backTop = BestiaryBackButtonTop(screen, buttonsTop);
+        float backTop = BackButtonTop(screen, buttonsTop);
         float modeTop = backTop - Gap - BestiaryModeHeight;
         bool sliding = BestiaryTweenRunning(screen, "_tween");
         float panelBottom = modeTop - Gap;
@@ -218,18 +218,6 @@ internal static partial class PortraitSubmenuLayout
             return;
         Vector2 target = selected.Position + BestiaryArrowOffset;
         if (arrow.Position.DistanceSquaredTo(target) > 0.25f) arrow.Position = target;
-    }
-
-    /// <summary>
-    /// The back button's top in the screen's units: the game shows it at <c>_showPos</c>, a place on the canvas taken from
-    /// the window's height, whatever the screen's scale; <paramref name="fallback"/> when it cannot be read.
-    /// </summary>
-    private static float BestiaryBackButtonTop(Control screen, float fallback)
-    {
-        if (screen.GetNodeOrNull<Control>("BackButton") is not { } back || Get<Vector2>(back, "_showPos") is not Vector2 show) return fallback;
-        float scale = screen.GetGlobalTransformWithCanvas().Scale.Y;
-        if (scale <= 0f) return fallback;
-        return (show.Y - screen.GetGlobalTransformWithCanvas().Origin.Y) / scale;
     }
 
     private static bool BestiaryTweenRunning(Control screen, string field) =>

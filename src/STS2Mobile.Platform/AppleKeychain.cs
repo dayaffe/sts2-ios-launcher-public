@@ -11,6 +11,7 @@ public sealed unsafe partial class AppleKeychain
     private const int ErrSecParam = -50;
     private const int ErrSecNotAvailable = -25291;
     private const int ErrSecAuthFailed = -25293;
+    private const int ErrSecDuplicateItem = -25299;
     private const int ErrSecItemNotFound = -25300;
     private const int ErrSecDecode = -26275;
     private const nuint SecAccessControlUserPresence = 1;
@@ -94,29 +95,68 @@ public sealed unsafe partial class AppleKeychain
         status is ErrSecAuthFailed or ErrSecNotAvailable or ErrSecParam or ErrSecDecode;
 
     /// <summary>
-    /// Stores a new item in place of any old one. With <paramref name="askOwner"/>, reading it back asks for Face ID, Touch ID or the
-    /// passcode; on a device without a passcode that protection cannot exist, so the item is stored without it. Returns whether reading
-    /// it will ask. A protected item cannot be updated without unlocking it, which is why the old one is deleted, never updated.
+    /// Stores a new item in place of any old one at <paramref name="account"/>, adding before deleting so a Keychain error other
+    /// than a duplicate leaves the existing item intact. With <paramref name="askOwner"/>, reading it back asks for Face ID,
+    /// Touch ID or the passcode. When <paramref name="askOwner"/> is true and <paramref name="allowUnlockedFallback"/>
+    /// is false, returns false without writing or deleting if the device has no passcode. Otherwise throws on Keychain failure and sets
+    /// <paramref name="locked"/> to whether reading the item back asks the owner.
     /// </summary>
-    public bool Replace(string account, byte[] bytes, bool askOwner)
+    public bool TryReplace(string account, byte[] bytes, bool askOwner, bool allowUnlockedFallback, out bool locked)
     {
-        Delete(account);
         nint value = 0;
         try
         {
             fixed (byte* pointer = bytes) value = CFDataCreate(0, pointer, bytes.Length);
-            if (askOwner)
-            {
-                int lockedStatus = Add(account, value, askOwner: true);
-                if (lockedStatus == 0) return true;
-                if (!IsPasscodeUnavailable(lockedStatus))
-                    throw new InvalidOperationException("Keychain write failed with status " + lockedStatus);
-            }
-            int status = Add(account, value, askOwner: false);
-            if (status != 0) throw new InvalidOperationException("Keychain write failed with status " + status);
-            return false;
+            return TryReplaceCore(
+                account,
+                askOwner,
+                allowUnlockedFallback,
+                (name, requireOwner) => Add(name, value, requireOwner),
+                Delete,
+                out locked);
         }
         finally { if (value != 0) CFRelease(value); }
+    }
+
+    internal static bool TryReplaceCore(
+        string account,
+        bool askOwner,
+        bool allowUnlockedFallback,
+        Func<string, bool, int> add,
+        Action<string> delete,
+        out bool locked)
+    {
+        if (askOwner)
+        {
+            int lockedStatus = AddOrReplace(account, askOwner: true, add, delete);
+            if (lockedStatus == 0)
+            {
+                locked = true;
+                return true;
+            }
+            if (!IsPasscodeUnavailable(lockedStatus))
+                throw new InvalidOperationException("Keychain write failed with status " + lockedStatus);
+            if (!allowUnlockedFallback)
+            {
+                locked = false;
+                return false;
+            }
+        }
+        int status = AddOrReplace(account, askOwner: false, add, delete);
+        if (status != 0) throw new InvalidOperationException("Keychain write failed with status " + status);
+        locked = false;
+        return true;
+    }
+
+    private static int AddOrReplace(string account, bool askOwner, Func<string, bool, int> add, Action<string> delete)
+    {
+        int status = add(account, askOwner);
+        if (status == ErrSecDuplicateItem)
+        {
+            delete(account);
+            status = add(account, askOwner);
+        }
+        return status;
     }
 
     private int Add(string account, nint value, bool askOwner)

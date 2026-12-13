@@ -238,7 +238,7 @@ def source_fingerprint(paths: list[Path]) -> dict[str, str]:
         for file in files:
             if (
                 not file.name.endswith(".uid")
-                and file.name not in {"icon.png", "icon.png.import", "release_info.json"}
+                and file.name not in {"icon.png", "icon.png.import"}
                 and file.is_file()
                 and not {"bin", "obj", ".godot", "__pycache__", "staged", "addons"}
                 & set(file.relative_to(ROOT).parts)
@@ -544,7 +544,7 @@ def main() -> None:
     if options.check:
         return
     if options.install:
-        # Before any download, so a missing Apple ID or iPhone stops setup in seconds.
+        # Before the toolchain download, so a missing Apple ID or iPhone stops setup in seconds.
         install_app.configure(options.team, options.device)
     STATE.mkdir(parents=True, exist_ok=True)
     with (STATE / "setup.lock").open("w") as lock:

@@ -4,7 +4,7 @@ namespace STS2Mobile.Launcher;
 
 /// <summary>
 /// Copies the player's saves aside before a switch between Stable and Beta, so a save the other version cannot read is still there
-/// to go back to, and before Unlock all. The saves themselves stay where they are, and nothing is ever deleted from the backups.
+/// to go back to, and before Unlock all. The saves themselves stay where they are.
 /// </summary>
 public static class SaveBackup
 {

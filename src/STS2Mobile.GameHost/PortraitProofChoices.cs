@@ -9,19 +9,20 @@ using MegaCrit.Sts2.Core.Nodes;
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// <c>touch-choices</c> (no single tap takes a card or relic, the shop needs a confirm), with
-/// real touch events: in a fight, choose a card (where the peek button sits against the first card; card 1 tapped, card 3 tapped,
-/// Choose), a combat pile grid that takes one card (a tap, a tap on another, the game's confirm), and a relic choice; then the shop
-/// (a tap selects, a tap elsewhere lets go, a second tap buys), the treasure chest's relic (a tap, then Choose), and the Spiraling
-/// Whirlpool event's last page (where text was cut off). Each step logs whether anything was taken. Portrait only: landscape is
-/// the game's own (<c>stock-landscape</c>). It starts a run, so it is for the simulator only.
+/// <c>touch-choices</c> and <c>touch-choices-landscape</c> (no single tap takes a card or relic, grids wait for confirm, the
+/// shop needs a confirm), with real touch events: in a fight, choose a card (tap selects, a tap on bare screen lets go, tap
+/// switches, long press opens full card inspect, Choose takes it), a combat pile grid that takes one card (tap, tap another,
+/// confirm), and a relic choice; then the shop (tap selects, tap elsewhere lets go, second tap buys), the treasure chest's relic
+/// (tap, a tap on bare screen lets go, tap again, then Choose), and the
+/// Spiraling Whirlpool event's last page. It starts a run, so it is for the simulator only.
 /// </summary>
 internal static partial class PortraitProof
 {
-    private static async Task RunTouchChoicesAsync(SceneTree tree, NGame game)
+    private static async Task RunTouchChoicesAsync(SceneTree tree, NGame game, bool landscape = false)
     {
         ClearNextStepFile();
-        await EnsurePortraitAsync(tree, game);
+        if (landscape) await EnsureLandscapeAsync(tree, game);
+        else await EnsurePortraitAsync(tree, game);
         object player = await StartProofRunAsync(tree, game, characterIndex: 0, fivePotions: false, thirtyRelics: false, pageTwo: false, addThreePotions: false, closeRelicHover: true);
         await WaitFramesAsync(tree, 90);
         Call(StaticProp(GameType(ScreensNs + "Map.NMapScreen"), "Instance")!, "Close", false);
@@ -47,18 +48,38 @@ internal static partial class PortraitProof
             await TapAsync(tree, CentreOf(cards[0]));
             await WaitFramesAsync(tree, 30);
             await TouchStepAsync(tree, "choice-card-first", DescribeChoice(screen, cards, chooseTask), results);
+            await TapAsync(tree, BareSpot(tree, game, screen, cards));
+            await WaitFramesAsync(tree, 30);
+            await TouchStepAsync(tree, "choice-card-bare-tap", DescribeChoice(screen, cards, chooseTask), results);
+            if (PhoneChoiceConfirm.SelectedName(screen) != null || cards.Any(HasSelectedOutline) || chooseTask.IsCompleted)
+                throw new InvalidOperationException($"A tap on bare screen kept the card selected: {DescribeChoice(screen, cards, chooseTask)}");
             await TapAsync(tree, CentreOf(cards[2]));
             await WaitFramesAsync(tree, 30);
             await TouchStepAsync(tree, "choice-card-third", DescribeChoice(screen, cards, chooseTask), results);
             string expectedCard = CardName(cards[2]);
+            Vector2 holdAt = CentreOf(cards[2]);
+            SendTouch(tree, holdAt, pressed: true);
+            await WaitMsecAsync(tree, 800);
+            bool inspectOpened = FullInspectOpen(game);
+            SendTouch(tree, holdAt, pressed: false);
+            await WaitFramesAsync(tree, 30);
+            await TouchStepAsync(tree, "choice-card-inspect", $"opened={inspectOpened} after-release={FullInspectOpen(game)} {DescribeTask(chooseTask)}", results);
+            if (!inspectOpened || !FullInspectOpen(game) || chooseTask.IsCompleted)
+                throw new InvalidOperationException($"Choose-a-card long-press inspect failed: opened={inspectOpened} after={FullInspectOpen(game)} {DescribeTask(chooseTask)}");
+            await TapAsync(tree, Spot(tree, new Vector2(540f, 360f), new Vector2(0.15f, 0.3f)));
+            await WaitFramesAsync(tree, 35);
+            if (FullInspectOpen(game))
+                throw new InvalidOperationException("Choose-a-card inspect screen did not close on tap.");
             if (ChooseOf(screen) is { } choose) await TapAsync(tree, CentreOf(choose));
             await WaitFramesAsync(tree, 60);
             await TouchStepAsync(tree, "choice-card-chosen", $"expected={expectedCard} {DescribeTask(chooseTask)} open={GodotObject.IsInstanceValid(screen) && screen.IsInsideTree()}", results);
+            if (!chooseTask.IsCompletedSuccessfully)
+                throw new InvalidOperationException($"Choose-a-card did not complete after Choose: {DescribeTask(chooseTask)}");
         }
         Call(overlays, "Clear");
         await WaitFramesAsync(tree, 20);
 
-        // A combat pile grid that takes one card: the game would close on the first tap; now it waits for its confirm button.
+        // A combat pile grid that takes one card: the game would close on the first tap; here it waits for its confirm button.
         Type prefsType = GameType("MegaCrit.Sts2.Core.CardSelection.CardSelectorPrefs", "CardSelectorPrefs");
         object prefs = Activator.CreateInstance(prefsType, StaticProp(prefsType, "DiscardSelectionPrompt"), 1)!;
         Type pileTypeEnum = GameType("MegaCrit.Sts2.Core.Entities.Cards.PileType");
@@ -78,12 +99,18 @@ internal static partial class PortraitProof
             await TapAsync(tree, CentreOf(gridCards[0]));
             await WaitFramesAsync(tree, 30);
             await TouchStepAsync(tree, "choice-grid-first", $"tapped={CardName(gridCards[0])} {DescribeGrid(grid, gridTask)}", results);
+            if (gridTask.IsCompleted)
+                throw new InvalidOperationException($"Combat pile grid closed on first tap without confirm: {DescribeGrid(grid, gridTask)}");
             await TapAsync(tree, CentreOf(otherCard));
             await WaitFramesAsync(tree, 30);
             await TouchStepAsync(tree, "choice-grid-second", $"tapped={expected} {DescribeGrid(grid, gridTask)}", results);
+            if (gridTask.IsCompleted)
+                throw new InvalidOperationException($"Combat pile grid closed on second tap without confirm: {DescribeGrid(grid, gridTask)}");
             if (ConfirmOf(grid) is { } confirm) await TapAsync(tree, CentreOf(confirm));
             await WaitFramesAsync(tree, 60);
             await TouchStepAsync(tree, "choice-grid-confirmed", $"expected={expected} {DescribeTask(gridTask)}", results);
+            if (!gridTask.IsCompletedSuccessfully || !DescribeTask(gridTask).Contains(expected, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Combat pile grid did not confirm expected card {expected}: {DescribeTask(gridTask)}");
         }
         Call(overlays, "Clear");
         await WaitFramesAsync(tree, 20);
@@ -146,7 +173,7 @@ internal static partial class PortraitProof
         {
             await TapAsync(tree, CentreOf(potionSlot));
             await WaitFramesAsync(tree, 30);
-            await TapAsync(tree, new Vector2(tree.Root.GetVisibleRect().Size.X / 2f, tree.Root.GetVisibleRect().Size.Y - 60f));
+            await TapAsync(tree, tree.Root.GetVisibleRect().Size * new Vector2(0.5f, 0.97f));
             await WaitFramesAsync(tree, 30);
             await TouchStepAsync(tree, "choice-shop-potion-let-go", DescribeShop(player, slots), results);
             await TapAsync(tree, CentreOf(potionSlot));
@@ -165,7 +192,7 @@ internal static partial class PortraitProof
         DismissFtues(tree, Sts2);
         await WaitFramesAsync(tree, 40);
         Control? collection = Descendants(tree.Root).OfType<Control>().FirstOrDefault(c => c.GetType().Name == "NTreasureRoomRelicCollection");
-        List<Control> chestRelics = collection == null ? [] : ((IEnumerable)Prop(collection, "HoldersInUse")!).OfType<Control>().ToList();
+        List<Control> chestRelics = collection == null ? [] : ((IEnumerable)(Prop(collection, "HoldersInUse") ?? Field(collection, "_holdersInUse"))!).OfType<Control>().ToList();
         int relicsBefore = RelicCount(player);
         await TouchStepAsync(tree, "choice-treasure-open", DescribeTreasure(collection, chestRelics, player, relicsBefore), results);
         if (chestRelics.Count > 0 && collection != null)
@@ -173,12 +200,22 @@ internal static partial class PortraitProof
             await TapAsync(tree, CentreOf(chestRelics[0]));
             await WaitFramesAsync(tree, 30);
             await TouchStepAsync(tree, "choice-treasure-tap", DescribeTreasure(collection, chestRelics, player, relicsBefore), results);
+            if (collection.GetParent() is Control treasureRoom)
+            {
+                await TapAsync(tree, BareSpot(tree, game, treasureRoom, chestRelics));
+                await WaitFramesAsync(tree, 30);
+                await TouchStepAsync(tree, "choice-treasure-bare-tap", DescribeTreasure(collection, chestRelics, player, relicsBefore), results);
+                if (PhoneChoiceConfirm.SelectedName(collection) != null || chestRelics.Any(HasSelectedOutline) || RelicCount(player) != relicsBefore)
+                    throw new InvalidOperationException($"A tap on bare screen kept the chest's relic selected: {DescribeTreasure(collection, chestRelics, player, relicsBefore)}");
+                await TapAsync(tree, CentreOf(chestRelics[0]));
+                await WaitFramesAsync(tree, 30);
+            }
             if (ChooseOf(collection) is { } choose) await TapAsync(tree, CentreOf(choose));
             await WaitFramesAsync(tree, 90);
             await TouchStepAsync(tree, "choice-treasure-chosen", DescribeTreasure(collection, chestRelics, player, relicsBefore), results);
         }
 
-        // Spiraling Whirlpool: Observe, enchant a Strike, and the page whose text was cut off.
+        // Spiraling Whirlpool: record the event text, tap Observe, enchant the first card, then record the text of the page that follows.
         await RunConsoleCmdAsync(Sts2, "EventConsoleCmd", player, ["SPIRALING_WHIRLPOOL"]);
         await WaitFramesAsync(tree, 150);
         await TouchStepAsync(tree, "event-whirlpool-initial", DescribeEventText(tree), results);
@@ -210,7 +247,7 @@ internal static partial class PortraitProof
             .OrderBy(c => c.GetGlobalRect().Position.Y).ThenBy(c => c.GetGlobalRect().Position.X).ToList();
 
     private static Control? ChooseOf(Control screen) =>
-        Descendants(screen).OfType<Control>().FirstOrDefault(c => c.Name == PhoneCardRewardChoice.ChooseButtonName);
+        Descendants(screen).OfType<Control>().FirstOrDefault(c => c.Name == PhoneChooseButton.Name);
 
     private static Control? ConfirmOf(Control screen) =>
         Descendants(screen).OfType<Control>().FirstOrDefault(c => c.GetType().Name == "NConfirmButton" && c.IsVisibleInTree());
@@ -229,9 +266,12 @@ internal static partial class PortraitProof
         return $"taken=[{names}]";
     }
 
+    private static bool HasSelectedOutline(Control item) =>
+        item.GetNodeOrNull<Node>("PhoneSelectedOutline") is { } o && !o.IsQueuedForDeletion();
+
     private static string DescribeChoice(Control screen, List<Control> items, Task task)
     {
-        int outlined = items.FindIndex(i => i.GetNodeOrNull<Node>("PhoneSelectedOutline") is { } o && !o.IsQueuedForDeletion());
+        int outlined = items.FindIndex(HasSelectedOutline);
         Control? choose = ChooseOf(screen);
         string chooseText = choose == null ? "none" : $"visible={choose.IsVisibleInTree()} enabled={choose.GetType().GetProperty("IsEnabled")?.GetValue(choose)} rect={CanvasRect(choose)}";
         string skip = screen.GetNodeOrNull<Control>("SkipButton") is { } s ? $"{(s.Visible ? "" : "hidden ")}{CanvasRect(s)}" : "none";
@@ -278,7 +318,7 @@ internal static partial class PortraitProof
     private static string DescribeTreasure(Control? collection, List<Control> holders, object player, int relicsBefore)
     {
         if (collection == null) return "collection=none";
-        int outlined = holders.FindIndex(i => i.GetNodeOrNull<Node>("PhoneSelectedOutline") is { } o && !o.IsQueuedForDeletion());
+        int outlined = holders.FindIndex(HasSelectedOutline);
         Control? choose = ChooseOf(collection);
         string chooseText = choose == null ? "none" : $"visible={choose.IsVisibleInTree()} enabled={choose.GetType().GetProperty("IsEnabled")?.GetValue(choose)} rect={CanvasRect(choose)}";
         return $"relics-on-offer={holders.Count} outlined={outlined} relics={relicsBefore}->{RelicCount(player)} choose[{chooseText}]";

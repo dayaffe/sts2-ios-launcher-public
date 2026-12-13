@@ -1,5 +1,5 @@
-// Loads game assemblies from the app's data folder. Linked into the Mono library by
-// tools/mono/build_mono.py for the variant that holds no game files.
+// Loads game assemblies from the app's data folder, since the app holds no game files. Linked into the Mono library by
+// tools/mono/build_mono.py.
 //
 // Mono asks this after it has searched the embedded assemblies, so a file here can never replace an assembly of the app.
 // The hook is in place before managed code runs, because a reference that fails once stays failed for that image.

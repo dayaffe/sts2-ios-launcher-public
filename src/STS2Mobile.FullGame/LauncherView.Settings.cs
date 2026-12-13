@@ -7,7 +7,7 @@ using STS2Mobile.Platform;
 namespace STS2Mobile.FullGame;
 
 /// <summary>
-/// Native iOS HIG Settings screen for launcher Appearance and shared game graphics/orientation choices.
+/// The Settings screen: the launcher's appearance and the graphics and orientation choices it shares with the game.
 /// </summary>
 public sealed partial class LauncherView
 {
@@ -17,6 +17,7 @@ public sealed partial class LauncherView
     public event Action<LauncherAppearanceMode>? AppearanceSelected;
     public event Action<bool>? StartInPortraitSelected;
     public event Action<ScreenFit>? ScreenFitSelected;
+    public event Action? HapticsToggled;
     public event Action<int>? BatteryPresetSelected;
     public event Action<int>? RenderResolutionSelected;
     public event Action? LowerIdleFrameRateToggled;
@@ -35,7 +36,6 @@ public sealed partial class LauncherView
         _dynamicButtons.Clear();
         ClearChildren(_settingsSection);
 
-        // 1. Appearance
         var appearanceGroup = LauncherControls.Section(SettingsScreen.AppearanceSection, out var appearanceRows, SettingsScreen.AppearanceFooter);
         appearanceRows.AddChild(MakePickerBlock(
             title: null,
@@ -45,8 +45,7 @@ public sealed partial class LauncherView
             index => AppearanceSelected?.Invoke(SettingsScreen.AppearanceForIndex(index))));
         _settingsSection.AddChild(appearanceGroup);
 
-        // 2. Display & orientation
-        var displayGroup = LauncherControls.Section(SettingsScreen.DisplaySection, out var displayRows, SettingsScreen.DisplayFooter(graphics));
+        var displayGroup = LauncherControls.Section(SettingsScreen.DisplaySection, out var displayRows, SettingsScreen.DisplayFooter);
         displayRows.AddChild(MakePickerBlock(
             title: "Launch orientation",
             trailingNote: null,
@@ -59,10 +58,20 @@ public sealed partial class LauncherView
             trailingNote: null,
             SettingsScreen.ScreenFitOptions,
             graphics.ScreenFit == ScreenFit.FullScreen ? 1 : 0,
-            index => ScreenFitSelected?.Invoke(SettingsScreen.ScreenFitForIndex(index))));
+            index => ScreenFitSelected?.Invoke(SettingsScreen.ScreenFitForIndex(index)),
+            help: SettingsScreen.ScreenFitHelp(graphics)));
+        displayRows.AddChild(LauncherControls.InsetDivider(32));
+        displayRows.AddChild(LauncherControls.MakeToggleRow(
+            SettingsScreen.HapticsButton,
+            SettingsScreen.HapticsButton,
+            SettingsScreen.HapticsSubtitle,
+            graphics.HapticsEnabled,
+            icon: null, iconWell: null, iconGlyph: null,
+            () => HapticsToggled?.Invoke(),
+            out var hapticsBtn));
+        _dynamicButtons.Add(hapticsBtn);
         _settingsSection.AddChild(displayGroup);
 
-        // 3. Performance & battery
         var perfGroup = LauncherControls.Section(SettingsScreen.PerformanceSection, out var perfRows, SettingsScreen.PerformanceFooter);
         perfRows.AddChild(MakePickerBlock(
             title: "Battery saver",
@@ -105,7 +114,13 @@ public sealed partial class LauncherView
         _lastDynamicRebuild = () => ShowSettings(appearance, graphics, appliedFactor);
     }
 
-    private MarginContainer MakePickerBlock(string? title, string? trailingNote, IReadOnlyList<string> options, int selectedIndex, Action<int> onSelect)
+    private MarginContainer MakePickerBlock(
+        string? title,
+        string? trailingNote,
+        IReadOnlyList<string> options,
+        int selectedIndex,
+        Action<int> onSelect,
+        string? help = null)
     {
         var pad = new MarginContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         pad.AddThemeConstantOverride("margin_left", 28);
@@ -134,6 +149,14 @@ public sealed partial class LauncherView
 
         stack.AddChild(LauncherControls.MakeSegmented(options, selectedIndex, onSelect, out Button[] buttons));
         _dynamicButtons.AddRange(buttons);
+
+        if (!string.IsNullOrEmpty(help))
+        {
+            var helpLbl = LauncherTheme.Text(help, LauncherTheme.Body, LauncherTheme.CaptionSize, LauncherTheme.InkSecondary);
+            helpLbl.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            helpLbl.AddThemeConstantOverride("line_spacing", 4);
+            stack.AddChild(helpLbl);
+        }
 
         pad.AddChild(stack);
         return pad;

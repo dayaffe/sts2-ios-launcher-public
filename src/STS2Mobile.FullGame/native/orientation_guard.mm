@@ -1,7 +1,8 @@
-// Keeps the app the way up the managed side asked for: the launcher in portrait, the game in landscape.
+// Keeps the app the way up the managed side asked for: the launcher in portrait, the game in landscape or, when the player
+// chose Start in Portrait, in portrait.
 //
 // The exported Info.plist lists portrait and both landscapes, and the engine's view controller allows them all, so this file decides.
-// On a physical iPhone a landscape-only app was still laid out as 1125 x 2436 at launch and again after app switches, so
+// On a physical iPhone iOS can lay a landscape-only app out as 1125 x 2436 at launch and again after app switches, so
 // a declaration alone is not enough. This answers on the one level the engine leaves unanswered (the app delegate) and, whenever the
 // active scene is found the other way up, asks iOS to turn it.
 //
@@ -30,7 +31,7 @@ static BOOL STS2SceneIsTheWayAsked(UIWindowScene *scene) {
 
 // Cards are dragged up from the bottom edge, which is also the iOS gesture for leaving an app. While the game is up (in
 // landscape or in portrait), every edge is held back: a first swipe goes to the game and only a second one leaves. The engine
-// answers this from a project setting, but a single swipe still left the game on the phone, so the answer is given here and iOS
+// answers this from a project setting, but on a phone a single swipe would still leave the game, so the answer is given here and iOS
 // is asked to read it again whenever it may have read the old one. The launcher leaves the gestures to iOS.
 static UIRectEdge STS2DeferredEdges(id self, SEL _cmd) {
 	return gDeferEdges ? UIRectEdgeAll : UIRectEdgeNone;

@@ -73,8 +73,8 @@ public partial class Launcher
     }
 
     /// <summary>
-    /// Loads the game's assembly and the host. An untested build that lacks what the host code is built against fails here rather than at Play:
-    /// the first screen then says so, with the way to another version.
+    /// Loads the game's assembly and the host, at Play. An untested build that lacks what the host code is built against fails here,
+    /// before the game is created: the first screen then says so, with the way to another version.
     /// </summary>
     private IGameEntry? LoadGame()
     {

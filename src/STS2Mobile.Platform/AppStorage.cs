@@ -16,7 +16,7 @@ public sealed record StorageBreakdown(
 public sealed record ShaderCacheClearResult(long FreedBytes, int RemovedItems, bool WarmupMarkerCleared);
 
 /// <summary>
-/// Measures app storage categories (game files, mods, save backups, shader cache) and safely clears
+/// Measures app storage categories (game files, mods, save backups, shader cache) and clears
 /// the shader cache (<c>Documents/shader_cache</c>, <c>Documents/shader-warmup-done.txt</c>, and Metal
 /// caches under <c>Library/Caches</c>) without touching game files, saves, or mods.
 /// </summary>

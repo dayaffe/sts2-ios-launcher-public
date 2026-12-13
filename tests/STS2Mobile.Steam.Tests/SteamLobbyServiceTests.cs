@@ -107,7 +107,6 @@ public sealed class SteamLobbyServiceTests : IDisposable
         _service.LobbiesLost += lobbies => lost.Add(lobbies);
         _service.ConnectionLost();
         Assert.Equal([Lobby], Assert.Single(lost));
-        Assert.Empty(_service.Joined);
         Assert.Equal(0, _connection.Holds);
         Assert.False(_service.SendChat(Lobby, [1], 1, 0));
         _service.ConnectionLost();
@@ -173,7 +172,6 @@ public sealed class SteamLobbyServiceTests : IDisposable
         Assert.Null(await _service.SearchAsync(new Dictionary<string, string>(), 1, 10, CancellationToken.None));
         Assert.Null(await _service.CreateAsync(ELobbyType.FriendsOnly, 4, CancellationToken.None));
         Assert.Equal(EChatRoomEnterResponse.Error, await _service.JoinAsync(Lobby, CancellationToken.None));
-        Assert.Empty(_service.Joined);
         Assert.Equal(0, _connection.Holds);
     }
 

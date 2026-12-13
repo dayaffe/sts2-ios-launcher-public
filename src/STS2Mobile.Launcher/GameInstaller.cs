@@ -183,7 +183,7 @@ public sealed class GameInstaller(string gameFolder, IReadOnlyList<GameProfile> 
         {
             string? pin = profile?.Pin(file.GamePath);
             if (inDepot.TryGetValue(file.DepotPath, out var source)) plan.Add(new DepotFile(source, Path.Combine(gameFolder, file.GamePath), pin));
-            // Steam's normal version has no Sentry.Godot.dll; whether the game needed it, the patches say.
+            // An untested build may lack a reporting assembly; whether the game needed it, the patches say.
             else if (!file.Optional || pin != null) throw new InvalidDataException("Steam's file list has no " + file.DepotPath);
         }
         return plan.OrderBy(file => file.Source.TotalSize).ToList();

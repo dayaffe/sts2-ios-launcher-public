@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 using STS2Mobile.GamePatcher;
@@ -16,17 +17,29 @@ public partial class Launcher
     private bool _modInstalling;
     private bool _modsPrepared;
     private string? _modRefusal;
-    private Action<bool>? _modAnswer;
-    private TaskCompletionSource<bool>? _modQuestion;
-    // Mods added, deleted or switched since this launch: preparation picks them up when the app opens again.
+    private CancellationTokenSource? _modQuestion;
+    // Mods added, deleted or switched since this launch's preparation: Play prepares them again, or the next launch does when it cannot.
     private readonly HashSet<string> _modsChanged = new(StringComparer.Ordinal);
     private bool _modsSwitchChanged;
     private static string ModInputs => ProjectSettings.GlobalizePath("user://" + ModPackageImport.FolderName);
 
-    private const string ModChangesReopen = "Your mod changes take effect when the app opens again.\nClose the app and open it again from the Home Screen.";
+    private const string PreparingModChanges = "Preparing your mod changes...";
+    private string ModChangesReopen => (_entry != null
+        ? "This launch already loaded the game, so your mod changes take effect when the app opens again."
+        : "Mods turn on when the app opens again, because the app gets ready for mods as it starts.")
+        + "\nClose the app and open it again from the Home Screen.";
 
-    /// <summary>Changes saved for the next launch, which this launch's game would not have.</summary>
+    /// <summary>Changes saved since this launch's preparation, which the game would not have.</summary>
     private bool ModChangesPending => _modsChanged.Count > 0 || _modsSwitchChanged;
+
+    /// <summary>The mods switch as Play will use it.</summary>
+    private bool ModsOnAtPlay => _modsSwitchChanged ? ModLaunchSettings.Read(LauncherFolder) : ModLaunchSettings.Enabled;
+
+    /// <summary>
+    /// Play cannot apply the changes: the game's assembly is loaded (a start failed before the game was created) and cannot be replaced,
+    /// or mods are turning on in a process that started without hot reload, which the woven assembly needs and the runtime reads only as it starts.
+    /// </summary>
+    private bool ModChangesNeedReopen => _entry != null || ModsOnAtPlay && OS.GetEnvironment("DOTNET_MODIFIABLE_ASSEMBLIES") != "debug";
 
     private void WireMods()
     {
@@ -55,13 +68,29 @@ public partial class Launcher
         return withoutMods ? "0" : choice;
     }
 
-    /// <summary>
-    /// This launch's game loads a mod with code. Read once, after preparation: a change to the mods takes effect only after reopening.
-    /// Mods that cannot be read count as code, which keeps the sign-in out of the game.
-    /// </summary>
-    private static bool CodeModsInThisLaunch()
+    /// <summary>Prepares the mod changes saved before Play, so the game starts with them. False when it is not to start; the screen says why.</summary>
+    private async Task<bool> ApplyModChangesAsync()
     {
-        if (!ModLaunchSettings.Enabled) return false;
+        if (!ModChangesPending) return true;
+        if (_modsSwitchChanged)
+        {
+            ModLaunchSettings.Capture(LauncherFolder);
+            OS.SetEnvironment("STS2_MODS", ModLaunchSettings.Enabled ? "1" : "0");
+        }
+        _modsChanged.Clear();
+        _modsSwitchChanged = false;
+        GD.Print($"Mod changes prepared at Play: mods {(ModLaunchSettings.Enabled ? "on" : "off")}; game assembly: {ModLaunchSettings.AssemblyFile}.");
+        _view.ShowProgress(PreparingModChanges, -1);
+        return await PrepareForThisLaunchAsync();
+    }
+
+    /// <summary>
+    /// The game would load a mod with code, with the mods switch at <paramref name="modsOn"/> and the mods switched on now. Mods that cannot
+    /// be read count as code, which keeps the sign-in out of the game.
+    /// </summary>
+    private static bool CodeModsOn(bool modsOn)
+    {
+        if (!modsOn) return false;
         try { return ModLibrary.AnyCodeOn(ModInputs, ModSelectionSettings.Read(LauncherFolder)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { return true; }
     }
@@ -83,7 +112,8 @@ public partial class Launcher
             var lastStart = ModStartRecord.Read(LauncherFolder);
             var offInGame = TryAccountId() is { } account ? GameModList.OffInGame(ProjectSettings.GlobalizePath("user://"), account) : null;
             var items = ModLibrary.Read(ModInputs, selection, ModLaunchSettings.Enabled, _modsPrepared, _modsChanged, Installed?.Version, lastStart, offInGame);
-            _view.ShowMods(items, enabled, ModChangesPending, _modRefusal, canGoBack: _modRefusal == null, fromWorkshop: selection.Workshop.Count > 0,
+            _view.ShowMods(items, enabled, ModChangesPending, ModChangesNeedReopen, _modRefusal, canGoBack: _modRefusal == null || ModChangesPending && !ModChangesNeedReopen,
+                fromWorkshop: selection.Workshop.Count > 0,
                 lastStartStopped: lastStart?.StopSummary, lastStartRefused: lastStart?.UnnamedRefusalSummary,
                 canShareLog: ShareSheet.Available && GameLog.HasLastLaunch(ProjectSettings.GlobalizePath("user://")), signInNote: SignInNote(items.Any(item => item.HasCode)),
                 preserveScroll: preserveScroll);
@@ -91,7 +121,7 @@ public partial class Launcher
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             _view.SetNotice(Notice.Failure("Mods unavailable", "The imported files could not be read: " + error.Message));
-            _view.ShowMods([], enabled, ModChangesPending, _modRefusal, canGoBack: _modRefusal == null);
+            _view.ShowMods([], enabled, ModChangesPending, ModChangesNeedReopen, _modRefusal, canGoBack: _modRefusal == null || ModChangesPending && !ModChangesNeedReopen);
         }
     }
 
@@ -123,7 +153,7 @@ public partial class Launcher
             bool on = !selection.IsEnabled(id);
             selection.WithEnabled(id, on).Write(LauncherFolder);
             _modsChanged.Add(id);
-            GD.Print($"Mod {id} saved {(on ? "on" : "off")}; applies after reopening.");
+            GD.Print($"Mod {id} saved {(on ? "on" : "off")}; {(ModChangesNeedReopen ? "applies after reopening" : "applies at Play")}.");
             if (on) await CheckModsAsync();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -160,8 +190,8 @@ public partial class Launcher
     }
 
     /// <summary>
-    /// Checks the mods that will be on as the next launch's preparation does, so a mod it refuses is named now rather than after
-    /// reopening. Needs the game's own files; without them preparation says so later.
+    /// Checks the mods that will be on as the next preparation does, so a mod it refuses is named now rather than at Play.
+    /// Needs the game's own files; without them preparation says so later.
     /// </summary>
     private async Task CheckModsAsync()
     {
@@ -202,8 +232,10 @@ public partial class Launcher
     public override void _Process(double delta)
     {
         PollAppearance(delta);
-        if (!_modPicking && !_savePicking && !TakesIncomingMods) return;
-        var result = FilesPicker.Poll(out string? path);
+        bool picking = _modPicking || _savePicking;
+        if (!picking && !TakesIncomingMods) return;
+        string? path;
+        var result = picking ? FilesPicker.Poll(out path) : FilesPicker.PollIncoming(out path);
         if (result == FilesPickerResult.Nothing) return;
         if (_savePicking)
         {
@@ -219,7 +251,6 @@ public partial class Launcher
             }
             return;
         }
-        bool picking = _modPicking;
         _modPicking = false;
         if (result == FilesPickerResult.Picked)
         {
@@ -312,21 +343,13 @@ public partial class Launcher
         finally { _modInstalling = false; }
     }
 
+    /// <summary>Asks a question about a mod; Back answers no.</summary>
     private async Task<bool> AskModAsync(string question, string confirm, string cancel = "Cancel", bool canGoBack = true)
     {
-        _modQuestion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _modAnswer = answer => _modQuestion.TrySetResult(answer);
-        _view.ChoiceMade += _modAnswer;
-        try
-        {
-            _view.ShowChoice(question, confirm, cancel, canGoBack, heading: "Mods");
-            return await _modQuestion.Task;
-        }
-        finally
-        {
-            _view.ChoiceMade -= _modAnswer;
-            _modAnswer = null;
-            _modQuestion = null;
-        }
+        using var back = new CancellationTokenSource();
+        _modQuestion = back;
+        try { return await _view.AskAsync(question, confirm, cancel, canGoBack, heading: "Mods", cancel: back.Token); }
+        catch (OperationCanceledException) when (back.IsCancellationRequested) { return false; }
+        finally { _modQuestion = null; }
     }
 }

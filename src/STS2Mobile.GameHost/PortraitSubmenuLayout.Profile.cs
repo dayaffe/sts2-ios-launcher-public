@@ -8,7 +8,7 @@ internal static partial class PortraitSubmenuLayout
     public const string ProfileTypeName = Ns + "ProfileScreen.NProfileScreen";
 
     /// <summary>
-    /// The profiles at 920, drawn at 1.17 (the width fit drew them at 0.78), so a profile's 24 unit
+    /// The profiles at 920, drawn at 1.17 (the width fit alone would draw them at 0.78), so a profile's 24 unit
     /// title reads at about 13 points.
     /// </summary>
     public const float ProfileDesignWidth = 920f;
@@ -25,8 +25,8 @@ internal static partial class PortraitSubmenuLayout
     /// the desktop, below the line asking to choose one and above the back button. The buttons stand in a row container on
     /// a desktop, which cannot be made two rows, so they move to the screen itself while in portrait
     /// (<see cref="MoveKept"/>). A button keeps its full width and close to its height (540 of 560 on the 11 Pro),
-    /// so its panel art, drawn at its own aspect, holds the profile icon and title; an earlier layout of one column of three left
-    /// each 420 tall, its art 305 wide inside the 440 button with the icon sticking out on the left.
+    /// so its panel art, drawn at its own aspect, holds the profile icon and title; one column of three would leave each 420
+    /// tall, its art 305 wide inside the 440 button with the icon sticking out on the left.
     /// </summary>
     private static void LayoutProfile(Control screen, float w, float h, Action<Control> capture)
     {

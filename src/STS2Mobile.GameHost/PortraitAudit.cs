@@ -6,9 +6,9 @@ using Godot;
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// Finds what does not fit the portrait canvas on the screen shown now: every visible text, button or clickable control
-/// whose drawn rectangle reaches past the canvas edges, after clipping by any scroll or clipping ancestor. Proof runs log it at
-/// each step, so "fits" is a measured result rather than only a look at a screenshot.
+/// Finds what does not fit the screen shown now: every visible text, button or clickable control whose drawn rectangle
+/// reaches past the canvas edges (or the given safe area), after clipping by any scroll or clipping ancestor. Proof runs log
+/// it at each step.
 /// </summary>
 internal static class PortraitAudit
 {
@@ -29,9 +29,23 @@ internal static class PortraitAudit
         return false;
     }
 
-    public static string Describe(Window root, int limit = 10)
+    // The landscape hand is tucked below the bottom edge on purpose, so there only the sides and the top count.
+    private static Rect2 HandBounds(Rect2 canvas) =>
+        STS2Mobile.Platform.SafeAreaCanvas.IsPortrait ? canvas : canvas.GrowSide(Side.Bottom, canvas.Size.Y);
+
+    private static bool InHand(Control control)
     {
-        Rect2 canvas = root.GetVisibleRect();
+        for (Node? node = control.GetParent(); node != null; node = node.GetParent())
+            if (node.GetType().Name == "NHandCardHolder") return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Visible text and buttons that reach past the canvas, or past <paramref name="within"/> (the safe area) when given.
+    /// </summary>
+    public static string Describe(Window root, int limit = 10, Rect2? within = null)
+    {
+        Rect2 canvas = within ?? root.GetVisibleRect();
         var partial = new List<(float Amount, string Text)>();
         var outside = new List<string>();
         foreach (Node node in Descendants(root))
@@ -41,7 +55,8 @@ internal static class PortraitAudit
             if (!DrawnRect(control, out Rect2 rect)) continue;
             if (rect.Size.X < 2f || rect.Size.Y < 2f) continue;
             // Content in a scrolling grid may run past the top or bottom edge; only its sideways overflow counts.
-            Rect2 bounds = InScroller(control) ? new Rect2(canvas.Position.X, rect.Position.Y, canvas.Size.X, rect.Size.Y) : canvas;
+            Rect2 bounds = InScroller(control) ? new Rect2(canvas.Position.X, rect.Position.Y, canvas.Size.X, rect.Size.Y)
+                : InHand(control) ? HandBounds(canvas) : canvas;
             float amount = PortraitFitMathOverflow(rect, bounds);
             // The game's edge buttons (back, confirm, proceed) hang their art 40 units past the screen edge by design.
             if (IsEdgeButton(control) && amount <= EdgeButtonOverhang && rect.Position.Y >= canvas.Position.Y && rect.End.Y <= canvas.End.Y) continue;
@@ -61,7 +76,7 @@ internal static class PortraitAudit
     };
 
     /// <summary>
-    /// The hand's cards are drawn art, not text or buttons, so the content check above missed a card cut off at the
+    /// The hand's cards are drawn art, not text or buttons, so the content check above would miss a card cut off at the
     /// side edge. Each card in the hand counts by the union of its drawn parts (glow and shadow left out), against the canvas.
     /// </summary>
     private static string DescribeHand(Window root, Rect2 canvas)
@@ -69,6 +84,7 @@ internal static class PortraitAudit
         var holders = Descendants(root).OfType<Control>()
             .Where(c => c.GetType().Name == "NHandCardHolder" && c.IsVisibleInTree() && !c.IsQueuedForDeletion()).ToList();
         if (holders.Count == 0) return "";
+        canvas = HandBounds(canvas);
         int outside = 0;
         float worst = 0f;
         string worstLabel = "";
@@ -109,8 +125,8 @@ internal static class PortraitAudit
 
     /// <summary>
     /// What is small for a finger or an eye on the screen shown now: visible touch targets whose shorter side is under 44
-    /// points and visible text drawn under 11 points, each with its size in points, smallest first. Notes for later phone UI
-    /// work, not failures: most of it is the desktop game's own sizing.
+    /// points and visible text drawn under 11 points, each with its size in points, smallest first. These are
+    /// reported, not failures: most of it is the desktop game's own sizing.
     /// </summary>
     public static string DescribeSmall(Window root, int limit = 24)
     {

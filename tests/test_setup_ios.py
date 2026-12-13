@@ -1,3 +1,6 @@
+import os
+import platform
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -124,6 +127,29 @@ class SetupTests(unittest.TestCase):
             (source / "staged/library.dll").write_bytes(b"compiled")
             (source / "icon.png").write_bytes(b"generated")
             self.assertEqual(before, setup.source_fingerprint([source]))
+
+
+@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "setup.sh runs on Apple silicon only")
+class BootstrapDownloadTests(unittest.TestCase):
+    def test_a_download_that_fails_its_checksum_is_never_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "setup.sh").write_bytes((Path(__file__).resolve().parents[1] / "setup.sh").read_bytes())
+            (root / "bin").mkdir()
+            curl = root / "bin/curl"
+            curl.write_text('#!/bin/sh\nwhile [ "$1" != --output ]; do shift; done\nprintf tampered > "$2"\n')
+            curl.chmod(0o755)
+            result = subprocess.run(
+                ["/bin/bash", str(root / "setup.sh")],
+                env={**os.environ, "PATH": f"{root / 'bin'}:/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("does not match its checksum", result.stderr)
+            self.assertEqual(list((root / ".tools/cache").iterdir()), [])
+            self.assertFalse((root / ".tools/uv/uv").exists())
 
 
 if __name__ == "__main__":

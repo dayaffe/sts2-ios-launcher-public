@@ -8,7 +8,7 @@ internal static partial class PortraitSubmenuLayout
     public const string RunHistoryTypeName = Ns + "RunHistoryScreen.NRunHistory";
 
     /// <summary>
-    /// Run history drawn at 1.14 (the width fit drew it at 0.755), so its 24 unit text (the date,
+    /// Run history drawn at 1.14 (the width fit alone would draw it at 0.755), so its 24 unit text (the date,
     /// the seed, the relic and deck headers, the deck's entries) reads at 9.5 points and the top row's 32 unit text at up
     /// to 12.6.
     /// </summary>

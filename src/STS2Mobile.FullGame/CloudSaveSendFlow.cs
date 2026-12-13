@@ -14,7 +14,7 @@ namespace STS2Mobile.FullGame;
 /// <summary>
 /// Sends local saves (Standard or explicitly chosen Modded profiles) to Steam Cloud when confirmed by the player.
 /// Backs up every Steam Cloud file it replaces or removes before writing, never removes run history,
-/// reports determinate progress with cancellation, and formats actionable failure diagnostics.
+/// reports progress as a fraction and can be cancelled, and says what failed and what the player can do about it.
 /// </summary>
 public sealed class CloudSaveSendFlow
 {
@@ -26,13 +26,11 @@ public sealed class CloudSaveSendFlow
     private const string Unchanged = "Nothing changed: Steam Cloud is as it was.";
     private readonly LauncherView _view;
     private readonly SteamLoginSession _login;
-    private TaskCompletionSource<bool>? _choice;
 
     public CloudSaveSendFlow(LauncherView view, SteamLoginSession login)
     {
         _view = view;
         _login = login;
-        _view.ChoiceMade += answer => _choice?.TrySetResult(answer);
     }
 
     /// <summary><c>STS2_CLOUD_SEND_DRY_RUN=1</c>: everything but the upload calls.</summary>
@@ -236,11 +234,6 @@ public sealed class CloudSaveSendFlow
     private static bool ConfirmedByAutoTap =>
         (OS.GetEnvironment("STS2_AUTO_TAP") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries).Contains(ConfirmLabel);
 
-    private async Task<bool> AskAsync(CloudSaveComparison comparison, string question, CancellationToken attempt)
-    {
-        _choice = new TaskCompletionSource<bool>();
-        _view.ShowCloudChoice(comparison, question, ConfirmLabel, DeclineLabel);
-        try { return await _choice.Task.WaitAsync(attempt); }
-        finally { _choice = null; }
-    }
+    private Task<bool> AskAsync(CloudSaveComparison comparison, string question, CancellationToken attempt) =>
+        _view.AskCloudAsync(comparison, question, ConfirmLabel, DeclineLabel, attempt);
 }

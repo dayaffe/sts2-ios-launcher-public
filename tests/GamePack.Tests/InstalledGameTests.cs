@@ -94,7 +94,7 @@ public sealed class InstalledGameTests(ConvertedTextures textures) : IDisposable
     /// <summary>By version: what <c>build_game_pack</c> wrote, its entries, and the textures converted.</summary>
     private static readonly Dictionary<string, (string Sha256, int Entries, int Textures)> Pins = new()
     {
-        ["0.114.0"] = ("f4dcf533e510b41f6cd0d6edeebecab283312c754700ea739fd5d4575c3c005f", 13728, 1565),
+        ["0.115.0"] = ("b3e641ceb5cc34c54eafb14b80aec25a4cb3afe671b7c4dc7622313cf4ae553c", 13753, 1565),
         ["0.111.1"] = ("dd02bcb634e35e819b14fa619e006a375f0f764f88576a3e4a4371e84b97650b", 12575, 1243),
     };
 

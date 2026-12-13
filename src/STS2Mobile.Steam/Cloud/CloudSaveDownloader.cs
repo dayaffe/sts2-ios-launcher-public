@@ -13,23 +13,28 @@ public sealed class CloudSaveDownloader
     // Each file is one Steam request (the connection sends those one at a time) and one storage
     // download; a few in flight let the downloads overlap without queuing hundreds of requests.
     private const int InFlight = 4;
-    private readonly Func<CancellationToken, Task<IReadOnlyList<CloudFileInfo>>> _list;
+    private readonly Func<CancellationToken, bool, Task<IReadOnlyList<CloudFileInfo>>> _list;
     private readonly Func<string, CancellationToken, Task<byte[]>> _download;
 
     public CloudSaveDownloader(CloudClient cloud)
-        : this(cancellationToken => cloud.EnumerateAsync(cancellationToken),
+        : this((cancellationToken, retry) => cloud.EnumerateAsync(cancellationToken, retry),
                (name, cancellationToken) => cloud.DownloadAsync(name, cancellationToken))
     { }
 
     // Internal injection allows tests to run without contacting Steam.
     internal CloudSaveDownloader(Func<CancellationToken, Task<IReadOnlyList<CloudFileInfo>>> list,
         Func<string, CancellationToken, Task<byte[]>> download)
+        : this((cancellationToken, _) => list(cancellationToken), download)
+    { }
+
+    internal CloudSaveDownloader(Func<CancellationToken, bool, Task<IReadOnlyList<CloudFileInfo>>> list,
+        Func<string, CancellationToken, Task<byte[]>> download)
     {
         _list = list;
         _download = download;
     }
 
-    public Task<IReadOnlyList<CloudFileInfo>> ListAsync(CancellationToken cancellationToken) => _list(cancellationToken);
+    public Task<IReadOnlyList<CloudFileInfo>> ListAsync(CancellationToken cancellationToken, bool retry = true) => _list(cancellationToken, retry);
 
     /// <summary>Downloads <paramref name="files"/> in their order, reporting the number finished after each file.</summary>
     public async Task<IReadOnlyList<DownloadedCloudFile>> DownloadAsync(IReadOnlyList<CloudFileInfo> files,

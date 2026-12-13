@@ -15,7 +15,7 @@ internal static partial class PortraitSubmenuLayout
     private const string UnlockCharacterTypeName = UnlockNs + "NUnlockCharacterScreen";
 
     /// <summary>
-    /// The unlock screens at 720, drawn at 1.5 (unfitted they were drawn at 1, laid out on the
+    /// The unlock screens at 720, drawn at 1.5 (unfitted they would be drawn at 1, laid out on the
     /// 1080 canvas from the desktop's anchors), on a virtual canvas about 1445 tall on the 11 Pro. The explanation's 28 unit
     /// text reads at about 14.6 points and the misc screen's 32 unit text at about 16.7.
     /// </summary>
@@ -23,7 +23,7 @@ internal static partial class PortraitSubmenuLayout
 
     // Two unlock screens are left out. The timeline unlock screen is an empty control over the timeline: what
     // it shows is the timeline itself growing new eras (fitted at 1080 with the timeline), and it closes when that ends.
-    // The epoch unlock screen has no scene and nothing in v0.113.0 creates it; v0.113.1 no longer has it.
+    // The epoch unlock screen has no scene of its own.
     private static IEnumerable<(string TypeName, float DesignWidth)> UnlockScreenWidths()
     {
         yield return (UnlockCardsTypeName, UnlockDesignWidth);

@@ -57,7 +57,7 @@ public sealed class OptionalBuiltInModTests : IDisposable
     public void TheMacLeavesOutAnOptionalModSetupDidNotFetch() =>
         Assert.Empty(BuiltInModInput.AtCatalogPaths(Catalog(Sha(Dll))));
 
-    /// <summary>A game folder as a download leaves it, from the Steam install of v0.114.0.</summary>
+    /// <summary>A game folder as a download leaves it, from the Steam install of a tested version.</summary>
     private string GameFolder()
     {
         string game = Path.Combine(_work, "game");

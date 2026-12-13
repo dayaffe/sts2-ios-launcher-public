@@ -5,9 +5,9 @@ using STS2Mobile.Platform;
 namespace STS2Mobile.FullGame;
 
 /// <summary>
-/// One line a second in the game's log for measuring a play session, read by tools/mono/analyze_session.py. It keeps
-/// the fields of the first measurements' lines, under the tag [stats] (older logs say [proof]), and adds what those
-/// could not say: the worst frame of the second, the memory iOS counts against the app, the heat and the battery. A long frame also
+/// One <c>[stats]</c> line a second in the game's log for measuring a play session, read by tools/mono/analyze_session.py: frame
+/// rate, process time and the worst frame of the second, static, managed, video and malloc memory, the memory iOS counts against the
+/// app and its peak, object counts, garbage collections, the heat, the battery, CPU time, energy and GPU errors. A long frame also
 /// gets its own line at once, so it lands in the log beside what the game was doing.
 /// </summary>
 public partial class SessionStats : Node

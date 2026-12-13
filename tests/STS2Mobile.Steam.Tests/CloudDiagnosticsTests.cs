@@ -33,6 +33,6 @@ public sealed class CloudDiagnosticsTests
         Assert.Contains("503", CloudDiagnostics.Describe(new HttpRequestException("busy", null, HttpStatusCode.ServiceUnavailable), "download"));
         Assert.Contains("full", CloudDiagnostics.Describe(new CloudRequestException("ClientBeginFileUpload", EResult.LimitExceeded), "upload"));
         Assert.Contains("conflict", CloudDiagnostics.Describe(new CloudRequestException("ClientBeginFileUpload", EResult.RemoteFileConflict), "upload"));
-        Assert.Contains("timed out", CloudDiagnostics.Describe(new TimeoutException("slow"), "download").Replace("took too long", "timed out"));
+        Assert.Contains("took too long", CloudDiagnostics.Describe(new TimeoutException("slow"), "download"));
     }
 }

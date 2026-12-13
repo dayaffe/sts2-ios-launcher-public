@@ -20,13 +20,11 @@ public sealed class CloudSaveImportFlow
 {
     private readonly LauncherView _view;
     private readonly SteamLoginSession _login;
-    private TaskCompletionSource<bool>? _choice;
 
     public CloudSaveImportFlow(LauncherView view, SteamLoginSession login)
     {
         _view = view;
         _login = login;
-        _view.ChoiceMade += answer => _choice?.TrySetResult(answer);
     }
 
     public async Task OfferAsync(CancellationToken attempt)
@@ -116,7 +114,7 @@ public sealed class CloudSaveImportFlow
             List<CloudFileInfo> saves;
             try
             {
-                var all = await Task.Run(() => downloader.ListAsync(attempt), attempt).WaitAsync(attempt);
+                var all = await Task.Run(() => downloader.ListAsync(attempt, retry: onRequest), attempt).WaitAsync(attempt);
                 saves = all.Where(file => SaveImportStore.IsImportable(file.Name)).ToList();
             }
             catch (Exception error) when (error is not OperationCanceledException)
@@ -259,13 +257,9 @@ public sealed class CloudSaveImportFlow
         !string.IsNullOrEmpty(cloudFile.Sha1Hex) &&
         mine.Sha1Hex.Equals(cloudFile.Sha1Hex, StringComparison.OrdinalIgnoreCase);
 
-    private async Task<bool> AskAsync(string question, string first, string? second, CancellationToken attempt, string? heading = null,
-        CloudSaveComparison? comparison = null)
-    {
-        _choice = new TaskCompletionSource<bool>();
-        if (comparison != null && second != null) _view.ShowCloudChoice(comparison, question, first, second);
-        else _view.ShowChoice(question, first, second, heading: heading);
-        try { return await _choice.Task.WaitAsync(attempt); }
-        finally { _choice = null; }
-    }
+    private Task<bool> AskAsync(string question, string first, string? second, CancellationToken attempt, string? heading = null,
+        CloudSaveComparison? comparison = null) =>
+        comparison != null && second != null
+            ? _view.AskCloudAsync(comparison, question, first, second, attempt)
+            : _view.AskAsync(question, first, second, heading: heading, cancel: attempt);
 }

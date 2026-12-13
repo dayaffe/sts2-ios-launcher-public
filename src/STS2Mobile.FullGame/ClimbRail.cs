@@ -6,7 +6,7 @@ namespace STS2Mobile.FullGame;
 
 /// <summary>
 /// The setup steps as a vertical climb inside a borderless inset card, rising from Sign in at the bottom
-/// to Play at the top. Done steps show a green circle with a crisp white checkmark, the current step is
+/// to Play at the top. Done steps show a green circle with a white checkmark, the current step is
 /// ringed in iOS blue, and waiting steps are muted outlines on a dashed rail.
 /// </summary>
 public sealed class ClimbRail

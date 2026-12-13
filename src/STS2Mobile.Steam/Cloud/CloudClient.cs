@@ -22,11 +22,13 @@ public sealed class CloudClient : IDisposable
     private const string MachineName = "iPhone";
     private const int Attempts = 3;
     private static readonly TimeSpan TransferTimeout = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan SingleCheckTimeout = TimeSpan.FromSeconds(15);
     private readonly ICloudCalls _calls;
     private readonly ILogger _logger;
     private readonly HttpClient _downloads;
     private readonly HttpClient _uploads;
     private readonly Func<TimeSpan, CancellationToken, Task> _wait;
+    private readonly TimeSpan _singleCheckTimeout;
 
     public CloudClient(SteamConnection connection, ILogger logger)
         : this(new ConnectionCloudCalls(connection), SteamHttpClient.CreateForCloudDownloads(TransferTimeout),
@@ -34,16 +36,18 @@ public sealed class CloudClient : IDisposable
     { }
 
     // Internal injection allows tests to run without contacting Steam.
-    internal CloudClient(ICloudCalls calls, HttpClient downloads, HttpClient uploads, ILogger logger, Func<TimeSpan, CancellationToken, Task> wait)
+    internal CloudClient(ICloudCalls calls, HttpClient downloads, HttpClient uploads, ILogger logger,
+        Func<TimeSpan, CancellationToken, Task> wait, TimeSpan? singleCheckTimeout = null)
     {
         _calls = calls;
         _downloads = downloads;
         _uploads = uploads;
         _logger = logger;
         _wait = wait;
+        _singleCheckTimeout = singleCheckTimeout ?? SingleCheckTimeout;
     }
 
-    public async Task<IReadOnlyList<CloudFileInfo>> EnumerateAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<CloudFileInfo>> EnumerateAsync(CancellationToken cancellationToken = default, bool retry = true)
     {
         var byName = new Dictionary<string, CloudFileInfo>(StringComparer.Ordinal);
         var order = new List<string>();
@@ -51,11 +55,13 @@ public sealed class CloudClient : IDisposable
         while (true)
         {
             uint startIndex = rawCount;
-            var page = await RetryAsync(
-                () => _calls.SendAsync<CCloud_EnumerateUserFiles_Request, CCloud_EnumerateUserFiles_Response>(
-                    "EnumerateUserFiles",
-                    new CCloud_EnumerateUserFiles_Request { appid = SteamApp.Id, extended_details = true, start_index = startIndex, count = PageSize }).WaitAsync(cancellationToken),
-                "Listing cloud files", cancellationToken).ConfigureAwait(false);
+            var request = new CCloud_EnumerateUserFiles_Request { appid = SteamApp.Id, extended_details = true, start_index = startIndex, count = PageSize };
+            var page = retry
+                ? await RetryAsync(
+                    () => _calls.SendAsync<CCloud_EnumerateUserFiles_Request, CCloud_EnumerateUserFiles_Response>(
+                        "EnumerateUserFiles", request, cancellationToken).WaitAsync(cancellationToken),
+                    "Listing cloud files", cancellationToken).ConfigureAwait(false)
+                : await EnumeratePageOnceAsync(request, cancellationToken).ConfigureAwait(false);
             if (page.files is not { Count: > 0 }) break;
             rawCount += (uint)page.files.Count;
             foreach (var file in page.files)
@@ -230,6 +236,22 @@ public sealed class CloudClient : IDisposable
         TimeoutException => true,
         _ => false,
     };
+
+    private async Task<CCloud_EnumerateUserFiles_Response> EnumeratePageOnceAsync(
+        CCloud_EnumerateUserFiles_Request request, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_singleCheckTimeout);
+        try
+        {
+            return await _calls.SendAsync<CCloud_EnumerateUserFiles_Request, CCloud_EnumerateUserFiles_Response>(
+                "EnumerateUserFiles", request, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Listing cloud files timed out after {_singleCheckTimeout.TotalSeconds:0} s");
+        }
+    }
 
     /// <summary>Retries transient Steam Cloud throttling, server busy, network blips and transfer timeouts.</summary>
     private async Task<T> RetryAsync<T>(Func<Task<T>> action, string what, CancellationToken cancellationToken)

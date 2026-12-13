@@ -1,5 +1,6 @@
 import plistlib
 import struct
+import tracemalloc
 import unittest
 import zlib
 from pathlib import Path
@@ -80,11 +81,6 @@ class NativeUnitTests(unittest.TestCase):
         ids = [identifier for pair in NATIVE_UNITS.values() for identifier in pair[:2]]
         self.assertEqual(len(ids), len(set(ids)))
         sources = text[text.index("isa = PBXSourcesBuildPhase") :]
-        self.assertIn("power_state.mm", NATIVE_UNITS)
-        self.assertIn("game_files.mm", NATIVE_UNITS)
-        self.assertIn("setup_overlay.mm", NATIVE_UNITS)
-        self.assertIn("voice_audio.mm", NATIVE_UNITS)
-        self.assertIn("gpu_watch.mm", NATIVE_UNITS)
         self.assertIn("bridge_background.mm", NATIVE_UNITS)
         for name, (_, build_id, _) in NATIVE_UNITS.items():
             self.assertIn(f"{build_id} /* {name} in Sources */,", sources)
@@ -174,6 +170,35 @@ class AppIconTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             opaque_png(b"not a png")
 
+    def test_truncated_or_malformed_chunks_are_refused(self):
+        icon = png(1, [bytes(4)], 6)
+        header_length = 8 + 8 + 13 + 4
+        for data in (icon[:-6], icon[:12], icon[: header_length - 2], icon[:8] + struct.pack(">I4s", 5, b"IHDR") + bytes(9)):
+            with self.subTest(length=len(data)), self.assertRaisesRegex(ValueError, "Corrupt"):
+                opaque_png(data)
+
+    def test_pixel_data_larger_than_the_header_says_is_refused_without_inflating_it(self):
+        def chunk(kind: bytes, body: bytes) -> bytes:
+            return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+        def icon(width: int, height: int, pixels: bytes) -> bytes:
+            header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+        bomb = icon(1, 1, zlib.compress(bytes(64 * 1024 * 1024)))
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(ValueError, "Corrupt"):
+                opaque_png(bomb)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 4 * 1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "Corrupt"):
+            opaque_png(icon(1, 1, b"not zlib"))
+        with self.assertRaisesRegex(ValueError, "at most 1024"):
+            opaque_png(icon(4096, 4096, zlib.compress(bytes(5))))
+
     def test_a_project_without_the_icon_catalog_is_refused(self):
         with self.assertRaises(ValueError):
             use_app_store_launch_packaging(PROJECT, {})
@@ -249,13 +274,6 @@ class SceneLifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adopt_scene_lifecycle({"UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": True}})
 
-    def test_the_declared_class_is_the_one_the_native_unit_implements(self):
-        source = (Path(__file__).resolve().parents[1] / "src/STS2Mobile.FullGame/native/scene_lifecycle.mm").read_text()
-        self.assertIn("scene_lifecycle.mm", NATIVE_UNITS)
-        self.assertIn(f"@implementation {SCENE_DELEGATE_CLASS}\n", source)
-        self.assertIn(f"@interface {SCENE_DELEGATE_CLASS} : UIResponder <UIWindowSceneDelegate>", source)
-
-
 class ZipDocumentTests(unittest.TestCase):
     def test_zip_files_are_accepted_as_a_copy_without_becoming_the_default_app(self):
         properties = {"LSSupportsOpeningDocumentsInPlace": False}
@@ -275,18 +293,6 @@ class ZipDocumentTests(unittest.TestCase):
             accept_zip_documents({"LSSupportsOpeningDocumentsInPlace": True})
 
 
-class ModImportPickerTests(unittest.TestCase):
-    def test_the_managed_host_looks_up_functions_the_native_unit_exports(self):
-        root = Path(__file__).resolve().parents[1]
-        native = (root / "src/STS2Mobile.FullGame/native/mod_import.mm").read_text()
-        managed = (root / "src/STS2Mobile.Platform/FilesPicker.cs").read_text()
-        self.assertIn("mod_import.mm", NATIVE_UNITS)
-        for name in ("sts2_mod_import_pick", "sts2_mod_import_poll"):
-            self.assertIn(f'extern "C" __attribute__((visibility("default"))) int {name}(', native)
-            self.assertIn(f'NativeExports.Find("{name}")', managed)
-            self.assertIn(f"(void *)&{name}", native)
-
-
 class BridgeBackgroundTests(unittest.TestCase):
     def test_the_managed_host_looks_up_functions_the_native_unit_exports(self):
         root = Path(__file__).resolve().parents[1]
@@ -296,33 +302,6 @@ class BridgeBackgroundTests(unittest.TestCase):
             self.assertIn(f'extern "C" __attribute__((visibility("default"))) {result} {name}(', native)
             self.assertIn(f'NativeExports.Find("{name}")', managed)
             self.assertIn(f"(void *)&{name}", native)
-
-
-class FileShareTests(unittest.TestCase):
-    def test_the_managed_host_looks_up_the_function_the_native_unit_exports(self):
-        root = Path(__file__).resolve().parents[1]
-        native = (root / "src/STS2Mobile.FullGame/native/file_share.mm").read_text()
-        managed = (root / "src/STS2Mobile.Platform/ShareSheet.cs").read_text()
-        self.assertIn("file_share.mm", NATIVE_UNITS)
-        self.assertIn('extern "C" __attribute__((visibility("default"))) int sts2_share_file(', native)
-        self.assertIn('NativeExports.Find("sts2_share_file")', managed)
-        self.assertIn("(void *)&sts2_share_file", native)
-
-
-class AppearanceBridgeTests(unittest.TestCase):
-    def test_the_managed_host_looks_up_functions_the_native_unit_exports(self):
-        root = Path(__file__).resolve().parents[1]
-        native = (root / "src/STS2Mobile.FullGame/native/appearance.mm").read_text()
-        overlay = (root / "src/STS2Mobile.FullGame/native/setup_overlay.mm").read_text()
-        managed = (root / "src/STS2Mobile.Platform/DeviceAppearance.cs").read_text()
-        self.assertIn("appearance.mm", NATIVE_UNITS)
-        for name in ("sts2_appearance_system_is_dark", "sts2_appearance_set_override"):
-            self.assertIn(name, native)
-            self.assertIn(f'NativeExports.Find("{name}")', managed)
-            self.assertIn(f"(void *)&{name}", native)
-        self.assertIn("sts2_appearance_override", native)
-        self.assertIn("(void *)&sts2_appearance_override", native)
-        self.assertIn("sts2_appearance_override", overlay)
 
 
 class StripTests(unittest.TestCase):

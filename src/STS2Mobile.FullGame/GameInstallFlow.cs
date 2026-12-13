@@ -26,7 +26,6 @@ public sealed class GameInstallFlow
     private readonly SteamLoginSession _login;
     private readonly GameInstaller _installer;
     private readonly string _gameFolder;
-    private TaskCompletionSource<bool>? _choice;
 
     public GameInstallFlow(LauncherView view, SteamLoginSession login, GameInstaller installer, string gameFolder)
     {
@@ -34,7 +33,6 @@ public sealed class GameInstallFlow
         _login = login;
         _installer = installer;
         _gameFolder = gameFolder;
-        _view.ChoiceMade += answer => _choice?.TrySetResult(answer);
     }
 
     /// <summary>Steam's current build of each branch. It downloads nothing and changes nothing.</summary>
@@ -219,13 +217,8 @@ public sealed class GameInstallFlow
         return null;
     }
 
-    private async Task<bool> AskAsync(string question, string first, string? second, CancellationToken attempt, string? heading = null)
-    {
-        _choice = new TaskCompletionSource<bool>();
-        _view.ShowChoice(question, first, second, canGoBack: second != null || first != "Back", heading);
-        try { return await _choice.Task.WaitAsync(attempt); }
-        finally { _choice = null; }
-    }
+    private Task<bool> AskAsync(string question, string first, string? second, CancellationToken attempt, string? heading = null) =>
+        _view.AskAsync(question, first, second, canGoBack: second != null || first != "Back", heading, attempt);
 
     private static string Failure(Exception error)
     {

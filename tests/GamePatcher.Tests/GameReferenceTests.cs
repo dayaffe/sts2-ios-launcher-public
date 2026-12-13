@@ -19,8 +19,7 @@ internal static class GameAssemblies
     private static readonly Dictionary<string, string> Sha256 = new()
     {
         ["0.111.1"] = "0dba5816282c6483d9305032acbe1a9be1e5e31b505421834ef7d1e786c19abf",
-        ["0.113.1"] = "a671e9efb86a7b80405133105665867b053c787670d475b4347cf5ccc15cb5fb",
-        ["0.114.0"] = "ae309f852fb69204a59c04b7b5af63acc839829c65c1349777621ce616e65310",
+        ["0.115.0"] = "370a9fc5e3067839d4007b17d976cdb27a4f6ae9f9aa6714471c1ca5db77f76d",
     };
 
     /// <summary>A folder holding that version's <c>sts2.dll</c> with what it needs to be prepared.</summary>
@@ -253,16 +252,16 @@ public sealed class GameReferenceTests : IDisposable
         finally { Directory.Delete(output, recursive: true); }
     }
 
-    [GameAssemblyFact("0.114.0")]
-    public void Version0_114_0HasEveryReference() => HasEveryReference("0.114.0");
+    [GameAssemblyFact("0.115.0")]
+    public void Version0_115_0HasEveryReference() => HasEveryReference("0.115.0");
 
     [GameAssemblyFact("0.111.1")]
     public void Version0_111_1HasEveryReference() => HasEveryReference("0.111.1");
 
-    [GameAssemblyFact("0.113.1")]
+    [GameAssemblyFact("0.115.0")]
     public void TheRealGameLackingAReferencedMemberIsRefused()
     {
-        string folder = GameAssemblies.Folder("0.113.1")!;
+        string folder = GameAssemblies.Folder("0.115.0")!;
         var references = GameAssemblyPreparation.EmbeddedGameReferences();
         string game = Path.Combine(_work, "real", GameProfile.GameAssembly);
         Directory.CreateDirectory(Path.GetDirectoryName(game)!);
@@ -295,10 +294,10 @@ public sealed class GameReferenceTests : IDisposable
         return original;
     }
 
-    [GameAssemblyFact("0.113.1")]
+    [GameAssemblyFact("0.115.0")]
     public void AnUntestedBuildsCodeAloneIsCheckedAndNothingIsLeft()
     {
-        string original = CodeOnly("0.113.1");
+        string original = CodeOnly("0.115.0");
         var before = Directory.GetFileSystemEntries(Path.GetDirectoryName(original)!, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
         var result = GameAssemblyPreparation.CheckCode(original);
         Assert.Null(result.Reason);
@@ -306,10 +305,10 @@ public sealed class GameReferenceTests : IDisposable
         Assert.Equal(before, Directory.GetFileSystemEntries(Path.GetDirectoryName(original)!, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray());
     }
 
-    [GameAssemblyFact("0.113.1")]
+    [GameAssemblyFact("0.115.0")]
     public void AnUntestedBuildsCodeLackingAReferenceIsRefusedByName()
     {
-        var result = GameAssemblyPreparation.CheckCode(CodeOnly("0.113.1"), GameAssemblyPreparation.EmbeddedGameReferences(GameAssemblyPreparation.MissingOnPurpose));
+        var result = GameAssemblyPreparation.CheckCode(CodeOnly("0.115.0"), GameAssemblyPreparation.EmbeddedGameReferences(GameAssemblyPreparation.MissingOnPurpose));
         Assert.Equal("it lacks STS2Mobile.TestSwitch.NotInTheGame, which the app's code uses", result.Reason);
     }
 }

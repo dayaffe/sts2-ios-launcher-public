@@ -7,8 +7,8 @@ using STS2Mobile.Launcher;
 namespace STS2Mobile.FullGame;
 
 /// <summary>
-/// Game version screen: inset grouped cards comparing the installed build against Steam's Stable and Beta branches,
-/// with primary Update/Switch actions in the bottom dock and Delete styled clearly as destructive.
+/// Game version screen: the installed build against Steam's Stable and Beta branches, with Update or Switch in the dock
+/// and Delete as a destructive action.
 /// </summary>
 public sealed partial class LauncherView
 {
@@ -72,8 +72,7 @@ public sealed partial class LauncherView
     {
         ClearChildren(_versionFacts);
 
-        // Borderless status card at top
-        var statusCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var statusCard = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Pass };
         statusCard.AddThemeStyleboxOverride("panel", LauncherTheme.CardBox(padX: 32, padY: 26));
         var statusBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         statusBox.AddThemeConstantOverride("separation", 12);
@@ -91,7 +90,6 @@ public sealed partial class LauncherView
         statusCard.AddChild(statusBox);
         _versionFacts.AddChild(statusCard);
 
-        // Split facts into Installed vs Available on Steam groups
         var installed = screen.Facts.Where(f => !f.Label.StartsWith("Steam's", StringComparison.Ordinal)).ToList();
         var onSteam = screen.Facts.Where(f => f.Label.StartsWith("Steam's", StringComparison.Ordinal)).ToList();
 

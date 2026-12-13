@@ -1,12 +1,12 @@
 {
   "game": {
-    "version": "0.114.0",
+    "version": "0.115.0",
     "steam_depot": 2868842,
-    "steam_manifest": "2305978130846092196",
-    "peak_disk_bytes": 5390000000,
-    "release_info_sha256": "07d0e47e32200265a098c338fabe336b635b1ac9a0df43807ffb45ac757372ee",
-    "pack_sha256": "7d2d7c92d7eb34545d53e428221cd142c22be522f672a2209100c9a082bc68d0",
-    "pack_entries": 13601,
+    "steam_manifest": "3243722108550002749",
+    "peak_disk_bytes": 5410000000,
+    "release_info_sha256": "9041a67ab475b4fc8ce314bb46f723fd21c2aa039677258a783695c59ad0ba89",
+    "pack_sha256": "14ca6954a88d849679167305c3cba5058f2f1474859b08abafe4fa94f3237011",
+    "pack_entries": 13626,
     "textures_kept_original": [
       ".godot/imported/ironclad_energy_icon.png-cf532e31e429b7e23041fd3ab27a6f2e.bptc.ctex",
       ".godot/imported/regent_energy_icon.png-5218a37f17ba04cc0e0226acc403650f.bptc.ctex",
@@ -16,7 +16,7 @@
       ".godot/imported/score_dread.png-3e2cd146e789187265d75927aff4e05a.bptc.ctex",
       ".godot/imported/orobas.png-7744e6bafdffb9ae994beeceb9e505ae.bptc.ctex"
     ],
-    "assembly_sha256": "ae309f852fb69204a59c04b7b5af63acc839829c65c1349777621ce616e65310",
+    "assembly_sha256": "370a9fc5e3067839d4007b17d976cdb27a4f6ae9f9aa6714471c1ca5db77f76d",
     "other_assemblies_sha256": {
       "Sentry.dll": "4f1619b048d0b0f604265075bc5311f9f2e4a0ecdc09662009b7ee11d50c216c",
       "Sentry.Godot.dll": "bef522b322662f6dbf280891e23e2001483107f8bb981f1692c264928753112a",

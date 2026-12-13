@@ -126,8 +126,8 @@ public sealed class ModLibraryTests : IDisposable
 
     [Theory]
     [InlineData(false, false, "Off")]
-    [InlineData(false, true, "Off when the app opens again")]
-    [InlineData(true, true, "On when the app opens again")]
+    [InlineData(false, true, "Off when the game next starts")]
+    [InlineData(true, true, "On when the game next starts")]
     public void AModsOwnSwitchAndPendingChangesShowInItsStatus(bool on, bool changed, string expected)
     {
         Add("Example");

@@ -6,8 +6,7 @@ using HarmonyLib;
 
 namespace ScriptScene;
 
-// No initializer: the game's loader applies this with its own Harmony.PatchAll. Every line the check looks for starts
-// "ScriptScene:".
+// No initializer: the game's loader applies this with its own Harmony.PatchAll. Every line it logs starts "ScriptScene:".
 [HarmonyPatch]
 internal static class MainMenuCreated
 {

@@ -356,7 +356,7 @@ public sealed class GameInstallerTests : IDisposable
     }
 
     [Fact]
-    public void StablesMissingReportingAssemblyIsAllowedUnlessTheProfilePinsIt()
+    public void AnUntestedBuildMissingAReportingAssemblyIsAllowedUnlessTheProfilePinsIt()
     {
         var plan = Installer().Plan(null, ManifestOf(1000, "Sentry.Godot.dll"));
         Assert.Equal(7, plan.Count);
@@ -364,15 +364,6 @@ public sealed class GameInstallerTests : IDisposable
 
         var pinning = Profile with { Inputs = new Dictionary<string, string> { ["sts2.dll"] = Hash("dll"), ["Sentry.Godot.dll"] = Hash("godot") } };
         Assert.Throws<InvalidDataException>(() => Installer().Plan(pinning, ManifestOf(1000, "Sentry.Godot.dll")));
-    }
-}
-
-/// <summary>A real manifest from Steam's cache on this Mac. Skipped where there is none.</summary>
-public sealed class CachedManifestFactAttribute : FactAttribute
-{
-    public CachedManifestFactAttribute(ulong manifest)
-    {
-        if (!File.Exists(InstalledManifest.PathOf(manifest))) Skip = "No such Steam manifest on this Mac.";
     }
 }
 
@@ -389,29 +380,8 @@ public sealed class InstalledManifestFactAttribute : FactAttribute
     }
 }
 
-/// <summary>A real manifest from Steam's cache whose files Steam has installed on this Mac. Skipped where either is missing.</summary>
-public sealed class InstalledUntestedManifestFactAttribute : FactAttribute
-{
-    public InstalledUntestedManifestFactAttribute(ulong manifest, string releaseInfoSha256)
-    {
-        if (!File.Exists(InstalledManifest.PathOf(manifest))) Skip = "No such Steam manifest on this Mac.";
-        else if (!InstalledManifest.IsVersion(releaseInfoSha256)) Skip = "Steam's install on this Mac is another version.";
-    }
-}
-
 internal static class InstalledManifest
 {
-    /// <summary>A manifest of an old Stable build this app is not tested with (build 23811903).</summary>
-    public const ulong Stable = 8653035385353091849;
-
-    /// <summary>The beta's v0.113.1 (build 26660232, 2026-11-15), which has no profile: the first update after v0.113.0.</summary>
-    public const ulong Beta113_1 = 44163249761777073;
-    public const string Beta113_1ReleaseInfo = "6446ec25e4f2ee9fba348378b0a036710dec673c37b52d595c67f274c98b988a";
-
-    /// <summary>Whether the installed game's <c>release_info.json</c> has this SHA-256.</summary>
-    public static bool IsVersion(string releaseInfoSha256) =>
-        File.Exists(ReleaseInfo) && Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(ReleaseInfo))) == releaseInfoSha256;
-
     private static readonly string Steam = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library/Application Support/Steam");
 
     /// <summary>The game Steam installed, or with <c>STS2_GAME_DATA</c> the folder that data folder is in, such as Steam's <c>download_depot</c> output.</summary>
@@ -455,21 +425,6 @@ public sealed class RealManifestTests : IDisposable
         Assert.InRange(GameInstaller.PeakDiskBytes(null, plan), profile.Steam.PeakDiskBytes, 5_500_000_000);
     }
 
-    /// <summary>An old Stable build has no profile and no <c>Sentry.Godot.dll</c>: its plan is Steam's hashes alone, with that file left out.</summary>
-    [CachedManifestFact(InstalledManifest.Stable)]
-    public void StablesPlanComesFromItsManifestByPath()
-    {
-        var manifest = DepotManifest.LoadFromFile(InstalledManifest.PathOf(InstalledManifest.Stable))!;
-        var installer = new GameInstaller(_folder, GameProfile.Known, () => 0);
-        Assert.False(installer.Check(new BranchBuild(GameInstaller.NormalBranch, 23811903, manifest.ManifestGID)).Tested);
-        var plan = installer.Plan(null, manifest);
-        Assert.Equal(7, plan.Count);
-        Assert.DoesNotContain(plan, file => file.Path.EndsWith("Sentry.Godot.dll"));
-        Assert.All(plan, file => Assert.Null(file.Sha256));
-        Assert.All(plan, file => Assert.NotNull(file.SteamSha1));
-        Assert.InRange(GameInstaller.PeakDiskBytes(null, plan), 4_600_000_000, 4_900_000_000);
-    }
-
     [InstalledManifestFact]
     public async Task EveryFileOfTheRealGameCheckedAsAResumeIsFoundWhole()
     {
@@ -488,34 +443,6 @@ public sealed class RealManifestTests : IDisposable
         var result = await new DepotDownload(new NoServer(), plan).RunAsync(CancellationToken.None);
         Assert.Equal(0, result.DownloadedChunks);
         Assert.Equal(plan.Sum(file => file.Source.Chunks.Count), result.ReusedChunks);
-        Assert.All(plan, file => Assert.True(File.Exists(file.Path)));
-    }
-
-    /// <summary>
-    /// A beta update the app has no profile for (v0.113.1) is offered as untested, planned from its manifest by path, and its real files
-    /// pass Steam's SHA-1 alone, so the next steps (tolerant patches, the pack) get a whole game.
-    /// </summary>
-    [InstalledUntestedManifestFact(InstalledManifest.Beta113_1, InstalledManifest.Beta113_1ReleaseInfo)]
-    public async Task AnUntestedBetaUpdateIsPlannedBySteamsHashesAndItsRealFilesPass()
-    {
-        var manifest = DepotManifest.LoadFromFile(InstalledManifest.PathOf(InstalledManifest.Beta113_1))!;
-        var installer = new GameInstaller(_folder, GameProfile.Known, () => 0);
-        var check = installer.Check(new BranchBuild("public-beta", 26660232, manifest.ManifestGID));
-        Assert.Equal(GameVersionProblem.None, check.Problem);
-        Assert.False(check.Tested);
-        var plan = installer.Plan(null, manifest);
-        Assert.Equal(8, plan.Count);
-        Assert.All(plan, file => Assert.Null(file.Sha256));
-        Assert.All(plan, file => Assert.NotNull(file.SteamSha1));
-        foreach (var file in plan)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(file.Path)!);
-            using var copy = Process.Start("cp", ["-c", Path.Combine(InstalledManifest.Game, file.Source.FileName), file.Path + DepotDownload.PartialSuffix]);
-            await copy.WaitForExitAsync();
-            Assert.Equal(0, copy.ExitCode);
-        }
-        var result = await new DepotDownload(new NoServer(), plan).RunAsync(CancellationToken.None);
-        Assert.Equal(0, result.DownloadedChunks);
         Assert.All(plan, file => Assert.True(File.Exists(file.Path)));
     }
 

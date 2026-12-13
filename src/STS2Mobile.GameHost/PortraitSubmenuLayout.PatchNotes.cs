@@ -8,7 +8,7 @@ internal static partial class PortraitSubmenuLayout
     public const string PatchNotesTypeName = Ns + "MainMenu.NPatchNotesScreen";
 
     /// <summary>
-    /// Patch notes at 740, drawn at 1.46 (at the canvas's 1080 they were drawn at 1.0), so the notes'
+    /// Patch notes at 740, drawn at 1.46 (at the canvas's 1080 they would be drawn at 1.0), so the notes'
     /// 22 unit text reads at 11.1 points and the date's 32 at 16.
     /// </summary>
     public const float PatchNotesDesignWidth = 740f;
@@ -23,8 +23,8 @@ internal static partial class PortraitSubmenuLayout
     /// Patch notes: the notes fill the width under the close toggle (top right) and scroll in an area ending above the
     /// back button, clipped there; the previous (older) and next (newer) arrows stand side by side at the lower right, level
     /// with the back button, which has that row's left. On the desktop the notes are a 960 unit column in the middle with
-    /// the arrows at its sides and the scrollbar 100 units past its right edge; at the canvas's width the text ran under
-    /// the scrollbar and the previous arrow stood past the left edge. The game makes a new <c>ScreenContents</c> (a scroll
+    /// the arrows at its sides and the scrollbar 100 units past its right edge; at the canvas's width the text would run under
+    /// the scrollbar and the previous arrow would stand past the left edge. The game makes a new <c>ScreenContents</c> (a scroll
     /// container) for each note shown, so it is laid out again as it comes; the scroll writes its content's vertical
     /// position, so only the content's horizontal edges are set.
     /// </summary>

@@ -204,8 +204,8 @@ def linked_archives(link: str) -> list[Path]:
     return [Path(token) for token in shlex.split(link) if token.endswith(".a")]
 
 
-# The link's sources compile one by one, in parallel: the one clang call compiled 2.7 GB of AOT assembly and 210 MB of embedded
-# assemblies in series. The objects keep the sources' places, so the link sees the same inputs and makes the same library.
+# The link's sources compile one by one, in parallel: compiling them in one clang call would build 2.7 GB of AOT assembly and
+# 210 MB of embedded assemblies in series. The objects keep the sources' places, so the link sees the same inputs and makes the same library.
 
 SOURCE_SUFFIXES = (".c", ".m", ".s")
 COMPILE_FLAGS_WITH_VALUE = ("-D", "-I", "-isysroot", "-arch")

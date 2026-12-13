@@ -25,6 +25,12 @@ public sealed partial class GameEntry : Node, IGameEntry
     /// <inheritdoc />
     public bool GameCreated { get; private set; }
 
+    public GameEntry()
+    {
+        // The launcher constructs the entry after loading the prepared game and before it offers Play.
+        if (OS.GetEnvironment("STS2_PROOF_OFFLINE") == "1") PortraitProof.VerifyOfflineSimulator();
+    }
+
     public override void _Ready()
     {
         AddChild(_graphics);
@@ -35,11 +41,14 @@ public sealed partial class GameEntry : Node, IGameEntry
     public async Task StartAsync()
     {
         System.Net.Http.HttpClient.DefaultProxy = new GameNetworkProxy(ModStartWatch.ConnectionRefused);
+        // Play runs this again after a start that failed, so the handlers come off first and each report is made once.
+        NetworkNameCheck.Refused -= ModStartWatch.HostRefused;
         NetworkNameCheck.Refused += ModStartWatch.HostRefused;
+        SteamCallWatch.ModCall -= ModStartWatch.SteamCallMade;
         SteamCallWatch.ModCall += ModStartWatch.SteamCallMade;
         PrepareMods();
         UnlockAllApplier.Bind(ProjectSettings.GlobalizePath("user://launcher"));
-        using var scene = ResourceLoader.Load<PackedScene>(GameScene) ?? throw new InvalidDataException("Recovered game scene is missing.");
+        using var scene = ResourceLoader.Load<PackedScene>(GameScene) ?? throw new InvalidDataException($"The game's scene {GameScene} is missing.");
         var game = scene.Instantiate<NGame>();
         GameCreated = true;
         GetTree().Root.AddChild(game);

@@ -17,17 +17,18 @@ public sealed record PhoneGraphicsSettings(
     bool MsaaCleared,
     bool PortraitMode = false,
     bool PortraitDefault = false,
-    ScreenFit ScreenFit = ScreenFit.SafeArea)
+    ScreenFit ScreenFit = ScreenFit.SafeArea,
+    bool HapticsEnabled = true)
 {
     public const string FileName = "phone-graphics.json";
     private const int Format = 1;
 
     /// <summary>
     /// A new install's choices, the Maximum preset in landscape with Safe Area screen fit: Low resolution, 30 fps when idle,
-    /// cooling down when hot, and Portrait Mode off. The first launch still draws at full resolution, since the file is
-    /// written once the game has started and the native code reads it before the next launch's engine starts.
+    /// cooling down when hot, Portrait Mode off, and in-game haptics on. The first launch still draws at full resolution, since the
+    /// file is written once the game has started and the native code reads it before the next launch's engine starts.
     /// </summary>
-    public static readonly PhoneGraphicsSettings Default = new(RenderResolution.Low, true, true, false, false, false, ScreenFit.SafeArea);
+    public static readonly PhoneGraphicsSettings Default = new(RenderResolution.Low, true, true, false, false, false, ScreenFit.SafeArea, true);
 
     /// <summary>True only when Portrait Mode is on and the player chose to enter portrait at game launch.</summary>
     public bool StartInPortrait => PortraitMode && PortraitDefault;
@@ -126,7 +127,8 @@ public sealed record PhoneGraphicsSettings(
                 Flag(root, "msaaCleared"),
                 portraitMode,
                 portraitMode && Flag(root, "portraitDefault"),
-                screenFit);
+                screenFit,
+                Flag(root, "hapticsEnabled", defaultValue: true));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
         {
@@ -152,6 +154,7 @@ public sealed record PhoneGraphicsSettings(
             writer.WriteBoolean("portraitMode", PortraitMode);
             writer.WriteBoolean("portraitDefault", PortraitMode && PortraitDefault);
             writer.WriteString("screenFit", ScreenFit == ScreenFit.FullScreen ? "fullscreen" : "safearea");
+            writer.WriteBoolean("hapticsEnabled", HapticsEnabled);
             writer.WriteEndObject();
         }
         File.Move(partial, path, overwrite: true);
@@ -159,7 +162,7 @@ public sealed record PhoneGraphicsSettings(
 
     /// <summary>A one-line summary for the log.</summary>
     public string Describe(double appliedFactor) => string.Create(CultureInfo.InvariantCulture,
-        $"{Preset.ToString().ToLowerInvariant()} resolution={Resolution.ToString().ToLowerInvariant()} applied={appliedFactor:0.###} idle30={LowerIdleFrameRate} cool={CoolDownWhenHot} portrait={PortraitMode} portraitDefault={PortraitMode && PortraitDefault} screenFit={ScreenFit.ToString().ToLowerInvariant()}");
+        $"{Preset.ToString().ToLowerInvariant()} resolution={Resolution.ToString().ToLowerInvariant()} applied={appliedFactor:0.###} idle30={LowerIdleFrameRate} cool={CoolDownWhenHot} portrait={PortraitMode} portraitDefault={PortraitMode && PortraitDefault} screenFit={ScreenFit.ToString().ToLowerInvariant()} haptics={HapticsEnabled}");
 
     private bool Matches(PhoneGraphicsSettings other) =>
         Resolution == other.Resolution && LowerIdleFrameRate == other.LowerIdleFrameRate && CoolDownWhenHot == other.CoolDownWhenHot;
@@ -167,6 +170,6 @@ public sealed record PhoneGraphicsSettings(
     private static string? Text(JsonObject root, string name) =>
         root[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
-    private static bool Flag(JsonObject root, string name) =>
-        root[name] is JsonValue value && value.TryGetValue(out bool flag) && flag;
+    private static bool Flag(JsonObject root, string name, bool defaultValue = false) =>
+        root[name] is JsonValue value && value.TryGetValue(out bool flag) ? flag : defaultValue;
 }

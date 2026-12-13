@@ -12,7 +12,7 @@ public sealed class EntryScreenTests
         var screen = EntryScreen.For(WithGame with { SignedIn = false });
 
         Assert.Equal(EntryKind.SignIn, screen.Kind);
-        Assert.Equal(EntryScreen.Welcome, screen.Status);
+        Assert.Equal(EntryScreen.WelcomeText(), screen.Status);
         Assert.Empty(screen.Rows);
         Assert.False(screen.OfferGameVersion);
     }
@@ -20,9 +20,9 @@ public sealed class EntryScreenTests
     [Fact]
     public void WithoutASignInOrAGameTheWelcomeSaysTheGameIsDownloaded()
     {
-        var screen = EntryScreen.For(WithGame with { SignedIn = false, NoGameReason = EntryScreen.NoGame });
+        var screen = EntryScreen.For(WithGame with { SignedIn = false, NoGameReason = EntryScreen.NoGameText() });
 
-        Assert.Equal(EntryScreen.WelcomeNoGame, screen.Status);
+        Assert.Equal(EntryScreen.WelcomeNoGameText(), screen.Status);
     }
 
     [Fact]
@@ -46,24 +46,25 @@ public sealed class EntryScreenTests
         Assert.Null(EntryScreen.For(WithGame with { ModsEnabled = true }).SteamMultiplayer);
         Assert.False(EntryScreen.For(WithGame with { ModsEnabled = true, CodeModsOn = true }).SteamMultiplayer);
         Assert.True(EntryScreen.For(WithGame with { ModsEnabled = true, CodeModsOn = true, SteamMultiplayer = true }).SteamMultiplayer);
-        Assert.Null(EntryScreen.For(WithGame with { CodeModsOn = true, NoGameReason = EntryScreen.NoGame }).SteamMultiplayer);
+        Assert.Null(EntryScreen.For(WithGame with { CodeModsOn = true, NoGameReason = EntryScreen.NoGameText() }).SteamMultiplayer);
     }
 
     [Fact]
     public void ASignInWhoseOwnershipIsConfirmedSaysPlayWorksOffline()
     {
-        Assert.Equal(EntryScreen.Ready, EntryScreen.For(WithGame).Status);
-        Assert.Equal(EntryScreen.ReadyOffline, EntryScreen.For(WithGame with { OwnershipConfirmed = true }).Status);
-        Assert.Equal(EntryScreen.WelcomeNoGame, EntryScreen.For(WithGame with { SignedIn = false, NoGameReason = EntryScreen.NoGame, OwnershipConfirmed = true }).Status);
+        Assert.Equal(EntryScreen.ReadyText(), EntryScreen.For(WithGame).Status);
+        Assert.Equal(EntryScreen.ReadyOfflineText(), EntryScreen.For(WithGame with { OwnershipConfirmed = true }).Status);
+        Assert.Equal(EntryScreen.WelcomeNoGameText(), EntryScreen.For(WithGame with { SignedIn = false, NoGameReason = EntryScreen.NoGameText(), OwnershipConfirmed = true }).Status);
     }
 
     [Theory]
-    [InlineData(false, false, "Off")]
-    [InlineData(true, false, "On")]
-    [InlineData(true, true, "Changes apply after reopening")]
-    public void HomeShowsTheActiveModsChoice(bool enabled, bool pending, string value)
+    [InlineData(false, false, false, "Off")]
+    [InlineData(true, false, false, "On")]
+    [InlineData(true, true, false, "Changes apply at Play")]
+    [InlineData(true, true, true, "Changes apply after reopening")]
+    public void HomeShowsTheActiveModsChoice(bool enabled, bool pending, bool reopen, string value)
     {
-        var screen = EntryScreen.For(WithGame with { ModsEnabled = enabled, ModChangesPending = pending });
+        var screen = EntryScreen.For(WithGame with { ModsEnabled = enabled, ModChangesPending = pending, ModChangesNeedReopen = reopen });
         Assert.Equal(value, screen.Rows.Single(row => row.Label == EntryScreen.ModsRow).Value);
     }
 
@@ -92,10 +93,10 @@ public sealed class EntryScreenTests
     [Fact]
     public void WithNoGameTheScreenSaysWhyAndOffersTheDownload()
     {
-        var screen = EntryScreen.For(WithGame with { NoGameReason = EntryScreen.NoGame });
+        var screen = EntryScreen.For(WithGame with { NoGameReason = EntryScreen.NoGameText() });
 
         Assert.Equal(EntryKind.GetGame, screen.Kind);
-        Assert.Equal(EntryScreen.NoGame, screen.Status);
+        Assert.Equal(EntryScreen.NoGameText(), screen.Status);
         Assert.Equal("Download the game", screen.PrimaryAction);
         Assert.Empty(screen.Rows);
         Assert.False(screen.OfferGameVersion);
@@ -104,7 +105,7 @@ public sealed class EntryScreenTests
     [Fact]
     public void AStoppedDownloadCarriesOnAndCanStillBeManaged()
     {
-        var screen = EntryScreen.For(WithGame with { NoGameReason = EntryScreen.NoGame, DownloadUnderWay = true });
+        var screen = EntryScreen.For(WithGame with { NoGameReason = EntryScreen.NoGameText(), DownloadUnderWay = true });
 
         Assert.Equal(EntryScreen.DownloadUnderWay, screen.Status);
         Assert.Equal("Continue the download", screen.PrimaryAction);
@@ -164,7 +165,8 @@ public sealed class EntryScreenTests
     [Fact]
     public void DeletingTheGameIsASuccessThatKeepsTheSaves()
     {
-        Assert.True(GameInstallMessages.DeletedNotice.Succeeded);
-        Assert.Contains(GameInstallMessages.Kept, GameInstallMessages.DeletedNotice.Text);
+        var notice = GameInstallMessages.DeletedNoticeFor("iPhone");
+        Assert.True(notice.Succeeded);
+        Assert.Contains(GameInstallMessages.KeptOn("iPhone"), notice.Text);
     }
 }

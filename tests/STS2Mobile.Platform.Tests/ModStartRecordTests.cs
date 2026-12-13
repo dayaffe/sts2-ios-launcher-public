@@ -122,11 +122,11 @@ public sealed class ModStartRecordTests : IDisposable
     [Fact]
     public void ManyFailedPatchesAreCountedAndTheFirstNamed()
     {
-        var patches = Enumerable.Range(1, 5).Select(i => new FailedPatch("Game.Method" + i, "generic, which cannot be redirected yet.")).ToArray();
+        var patches = Enumerable.Range(1, 5).Select(i => new FailedPatch("Game.Method" + i, "generic, which cannot be redirected.")).ToArray();
         var record = new ModStartRecord(DateTimeOffset.UnixEpoch, true, [new("Many", "Many", ModStartState.Loaded, FailedPatches: patches)]);
 
-        Assert.Equal("Loaded at the last start, but 5 patches could not apply: Game.Method1: generic, which cannot be redirected yet. "
-            + "Game.Method2: generic, which cannot be redirected yet. Game.Method3: generic, which cannot be redirected yet. And 2 more.", record.Line("Many")!.Text);
+        Assert.Equal("Loaded at the last start, but 5 patches could not apply: Game.Method1: generic, which cannot be redirected. "
+            + "Game.Method2: generic, which cannot be redirected. Game.Method3: generic, which cannot be redirected. And 2 more.", record.Line("Many")!.Text);
     }
 
     [Fact]

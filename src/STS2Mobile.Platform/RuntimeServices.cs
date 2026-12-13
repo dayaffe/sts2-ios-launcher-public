@@ -91,7 +91,7 @@ public static class RuntimeServices
 
     /// <summary>
     /// The game has read the player's progress (patched in at the end of <c>SaveManager.InitProgressData</c>) and has not drawn its main
-    /// menu yet, so a change made here is what the menu shows.
+    /// menu yet, so a change to the progress made by the action given to <see cref="WhenProgressLoaded"/> is what the menu shows.
     /// </summary>
     public static void ProgressLoaded() => Interlocked.Exchange(ref _progressLoaded, null)?.Invoke();
 
@@ -112,11 +112,10 @@ public static class RuntimeServices
     public static Task SynchronizeCloudAsync() => Task.CompletedTask;
 
     /// <summary>
-    /// This port sends no logs, screenshots, run data or settings to anyone. The game's feedback form
-    /// (which uploads zipped logs and a screenshot) reports a failed send instead of transmitting.
+    /// The game's feedback form would upload zipped logs and a screenshot; it reports a failed send instead.
     /// </summary>
     public static Task<bool> RejectFeedbackUploadAsync() => Task.FromResult(false);
 
-    /// <summary>External links stay disabled until an in-app browser with the same network policy exists.</summary>
-    public static void RejectExternalLink(string url) => throw new NotSupportedException("External links require a guarded browser.");
+    /// <summary>The game's external links are refused: a browser would reach hosts outside the app's network policy.</summary>
+    public static void RejectExternalLink(string url) => throw new NotSupportedException("External links are not opened: a browser would leave the app's network policy.");
 }

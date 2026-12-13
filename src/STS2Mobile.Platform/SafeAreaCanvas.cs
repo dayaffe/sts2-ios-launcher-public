@@ -3,8 +3,8 @@ namespace STS2Mobile.Platform;
 /// <summary>
 /// The game's canvas on the phone, kept clear of the notch or the Dynamic Island and the rounded corners. The game's patched
 /// window handlers (<c>NGlobalUi.OnWindowChange</c> and <c>NMainMenu.OnWindowChange</c>) call <see cref="Layout"/> in place of
-/// their own automatic aspect ratio, which stretched the canvas over the whole 19.5:9 screen, so the island and the corners
-/// covered whatever the game anchors to its left and right edges.
+/// their own automatic aspect ratio, which would stretch the canvas over the whole 19.5:9 screen, so the island and the corners
+/// would cover whatever the game anchors to its left and right edges.
 /// <para>
 /// In landscape iOS reports the same inset on both sides of a phone with a notch or an island, whichever side it is on, so a
 /// canvas as wide as the screen less both insets, letterboxed in the middle (Godot's Keep), lands exactly inside the safe area.

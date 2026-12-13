@@ -587,6 +587,50 @@ public sealed class ModPackageImportTests : IDisposable
     }
 
     [Fact]
+    public void ReplacingTakesIncomingRelayConfigEvenWhenInstalledConfigDiffersInCase()
+    {
+        string first = Zip(("Mod.json", Manifest("Mod")), ("Mod.dll", [1]),
+            ("mod.cfg", "relay = wss://relay.example.test"u8.ToArray()), ("other.cfg", "kept"u8.ToArray()));
+        Assert.Equal(ModImportStatus.Installed, ModPackageImport.Install(
+            first, Inputs, true, true, [new RelayDecision("Mod", "relay.example.test", true)], _permissions).Status);
+        File.WriteAllText(Path.Combine(Inputs, "Mod", "other.cfg"), "edited");
+
+        string second = Zip(("Mod.json", Manifest("Mod")), ("Mod.dll", [2]),
+            ("Mod.cfg", "relay = wss://new.example.test"u8.ToArray()), ("other.cfg", "new"u8.ToArray()));
+        Assert.Equal(ModImportStatus.Installed, ModPackageImport.Install(
+            second, Inputs, true, true, [new RelayDecision("Mod", "new.example.test", true)], _permissions).Status);
+
+        Assert.Equal("relay = wss://new.example.test", Stored("Mod.cfg"));
+        Assert.Equal("edited", Stored("other.cfg"));
+        Assert.Equal("new.example.test", RelaySettings.ApprovedHost(Inputs, "Mod", _permissions));
+    }
+
+    [Fact]
+    public void FailedPublishDoesNotPersistRelayApproval()
+    {
+        Directory.CreateDirectory(Inputs);
+        // A regular file at the destination blocks Publish's Directory.Move for B after A moves.
+        File.WriteAllText(Path.Combine(Inputs, "B"), "blocking file");
+        string package = Zip(
+            ("A.json", Manifest("A")), ("A.dll", [1]), ("A.cfg", "relay = wss://a.example.test"u8.ToArray()),
+            ("B.json", Manifest("B")), ("B.dll", [2]), ("B.cfg", "relay = wss://b.example.test"u8.ToArray()));
+
+        var result = ModPackageImport.Install(
+            package,
+            Inputs,
+            replaceConfirmed: true,
+            codeConfirmed: true,
+            relayDecisions: [new RelayDecision("A", "a.example.test", true), new RelayDecision("B", "b.example.test", true)],
+            permissions: _permissions);
+
+        Assert.Equal(ModImportStatus.Refused, result.Status);
+        Assert.Null(_permissions.Read("A"));
+        Assert.Null(_permissions.Read("B"));
+        Assert.False(Directory.Exists(Path.Combine(Inputs, "A")));
+        Assert.Empty(Directory.GetDirectories(Inputs));
+    }
+
+    [Fact]
     public void PackCarryingAScriptIsAskedAboutLikeCodeAndOneWithoutIsNot()
     {
         string art = Zip(("Art.json", Manifest("Art", dll: false, pack: true)), ("Art.pck", TestPack.Build(("icon.png", [1]))));
@@ -681,7 +725,7 @@ public sealed class ModPackageImportTests : IDisposable
     }
 
     [Fact]
-    public void PublishModsWritesImportedResourcesRecordAtomically()
+    public void PublishModsRecordsImportedResources()
     {
         byte[] pack = TestPack.Build(("images/test.png", new byte[] { 1, 2 }));
         Import(Zip(("Art.json", Manifest("Art", dll: false, pack: true)), ("Art.pck", pack)));

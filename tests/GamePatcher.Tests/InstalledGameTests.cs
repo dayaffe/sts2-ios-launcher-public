@@ -31,7 +31,7 @@ internal static class InstalledGame
 
     public static string Sha(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
 
-    /// <summary>The app's preparation as a build without built-in mods makes it, whatever setup fetched into this checkout.</summary>
+    /// <summary>The app's preparation as a build without built-in mods makes it, whatever <c>mods/builtin.json</c> lists.</summary>
     public static GameAssemblyPreparation WithoutBuiltIns(string game, bool includeImportedMods = true) =>
         GameAssemblyPreparation.ForApp(game, includeImportedMods, _ => [], new HashSet<string>());
 }
@@ -48,7 +48,7 @@ public sealed class InstalledGameTests : IDisposable
     /// </summary>
     private static readonly Dictionary<string, (string Plain, string ModsOn)> Pins = new()
     {
-        ["0.114.0"] = ("6cba9e4d0f9043e54522070381bb135f83711e9d42c0600670f90c4d869cb7c5", "bdcf1fae4620a408579624f1ee2427b71c13ed5d24502effd392fbcc624f98f5"),
+        ["0.115.0"] = ("a6c5cdf8e5cecc51030991c451f643d9431d8463c0594637ca7e3ca3cd930062", "673bb251c42912e2e6afcffbe74db28359ac57458034c9dc21e7269b22a92c5b"),
         ["0.111.1"] = ("a704fb9ee63ebd0910d406608b44097bb7b5b43ee8dc4b9c0474b1beedd57707", "01a8ac55790d034177386a3aab1aee365f877e6be91edfa0d42dde9b80fff445"),
     };
 

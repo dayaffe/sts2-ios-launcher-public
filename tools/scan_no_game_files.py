@@ -32,6 +32,7 @@ GAME_FILE_NAMES = {*GAME_ASSEMBLIES, "release_info.json", "game-settings.godot",
 # Kinds of file only the game brings: a managed assembly loose in the app, sound banks, Spine skeletons and atlases.
 GAME_FILE_PATTERNS = ("*.dll", "*.bank", "*.skel", "*.spine", "*.atlas", "*.ctex")
 MAIN_PACK = "FullGame.pck"
+APP_MAIN_PACK = re.compile(rf"^Payload/[^/]+\.app/{re.escape(MAIN_PACK)}$")
 # The pack of the prepared game files, whose entries the main pack must not hold.
 GAME_PACKS = ("Slay the Spire 2.pck",)
 # Public files of a third party's runtime that the game ships too, and the host has from vendor/ and not from the game.
@@ -69,8 +70,16 @@ SAMPLE_SIZE = 4096
 SAMPLES = 16
 
 
+def _match_pack_pattern(name: str, pattern: str) -> bool:
+    name_parts = name.split("/")
+    pattern_parts = pattern.split("/")
+    return len(name_parts) == len(pattern_parts) and all(
+        fnmatch.fnmatchcase(part, pat) for part, pat in zip(name_parts, pattern_parts, strict=True)
+    )
+
+
 def allowed_in_main_pack(name: str) -> bool:
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in MAIN_PACK_ALLOWED)
+    return any(_match_pack_pattern(name, pattern) for pattern in MAIN_PACK_ALLOWED)
 
 
 def scan_names(names: list[str]) -> list[str]:
@@ -82,7 +91,7 @@ def scan_names(names: list[str]) -> list[str]:
             fnmatch.fnmatchcase(base_lower, pattern) for pattern in GAME_FILE_PATTERNS
         ):
             problems.append(f"the IPA has {name}")
-        elif base_lower.endswith(".pck") and base != MAIN_PACK:
+        elif base_lower.endswith(".pck") and not APP_MAIN_PACK.fullmatch(name):
             problems.append(f"the IPA has another pack: {name}")
     return problems
 

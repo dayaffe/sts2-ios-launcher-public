@@ -18,11 +18,17 @@ public sealed class SteamCredentialStore
     private readonly ISecureStorage _secure;
     private readonly ITokenVault _vault;
     private readonly ILogger _logger;
+    private readonly Action<string, string> _writeAtomically;
     private readonly object _tokenGate = new();
     private SteamProfile? _profile;
     private string? _token;
 
     public SteamCredentialStore(string dataDirectory, ISecureStorage secure, ITokenVault vault, ILogger logger)
+        : this(dataDirectory, secure, vault, logger, WriteAtomically)
+    {
+    }
+
+    internal SteamCredentialStore(string dataDirectory, ISecureStorage secure, ITokenVault vault, ILogger logger, Action<string, string> writeAtomically)
     {
         _profilePath = Path.Combine(dataDirectory, "steam_profile.enc");
         _tokenPath = Path.Combine(dataDirectory, "steam_refresh.enc");
@@ -30,6 +36,7 @@ public sealed class SteamCredentialStore
         _secure = secure;
         _vault = vault;
         _logger = logger;
+        _writeAtomically = writeAtomically;
     }
 
     public string? AccountName => HasCredentials ? _profile!.AccountName : null;
@@ -77,7 +84,7 @@ public sealed class SteamCredentialStore
         return null;
     }
 
-    /// <summary>Moves a sign-in stored in the single file of earlier versions into the two files. Until that succeeds, the old file stays.</summary>
+    /// <summary>Moves a sign-in stored in the single-file form into the two files. Until that succeeds, the single file stays.</summary>
     private void Migrate()
     {
         string? json = _secure.Decrypt(File.ReadAllText(_legacyPath));
@@ -166,13 +173,22 @@ public sealed class SteamCredentialStore
     }
 
     /// <summary>
-    /// Stores the token again under a new key, locked to the device owner or not. Reading it first may ask for Face ID or the passcode, so
-    /// this blocks. False when it could not be read or stored.
+    /// Stores the token again under a new key, locked to the device owner or not. Turning the lock off reads the token from its file,
+    /// not this launch's copy, so it asks for Face ID or the passcode as reading a locked token does; this blocks. False when it could
+    /// not be read or stored.
     /// </summary>
     public bool SetTokenLock(bool lockToken)
     {
-        if (ReadRefreshToken() is not { } token) return false;
-        if (SealToken(token, _profile! with { LockToken = lockToken }) is not { } profile) return false;
+        if ((lockToken ? ReadRefreshToken() : OpenRefreshToken()) is not { } token) return false;
+        var current = _profile!;
+        // The profile on disk never says the token is locked while it is not: if a later write fails, the next launch sees an
+        // unlocked token and offers to lock it, instead of letting code mods read it with no prompt while the launcher shows it locked.
+        if (!WriteProfile(current with { LockToken = lockToken, TokenLocked = false })) return false;
+        if (SealToken(token, current with { LockToken = lockToken }) is not { } profile)
+        {
+            WriteProfile(current);
+            return false;
+        }
         _profile = profile;
         return WriteProfile(profile);
     }
@@ -189,7 +205,7 @@ public sealed class SteamCredentialStore
         string? token;
         lock (_tokenGate) token = _token ?? OpenRefreshToken();
         if (token == null) return false;
-        if (SealToken(token, _profile! with { LockToken = true }) is not { } profile) return false;
+        if (SealToken(token, _profile! with { LockToken = true }, requireLock: true) is not { } profile) return false;
         bool changed = profile.TokenLocked != _profile!.TokenLocked;
         _profile = profile;
         if (changed) WriteProfile(profile);
@@ -224,12 +240,14 @@ public sealed class SteamCredentialStore
     }
 
     /// <summary>The profile, recording whether the token's new key is locked; null when the token could not be sealed or written.</summary>
-    private SteamProfile? SealToken(string token, SteamProfile profile)
+    private SteamProfile? SealToken(string token, SteamProfile profile, bool requireLock = false)
     {
+        string? existingCiphertext = TryReadExistingToken();
         try
         {
-            string sealedToken = _vault.Seal(token, profile.LockToken ?? true, out bool locked);
-            WriteAtomically(_tokenPath, sealedToken);
+            if (!_vault.Seal(token, profile.LockToken ?? true, requireLock, existingCiphertext,
+                sealedToken => _writeAtomically(_tokenPath, sealedToken), out bool locked))
+                return null;
             return profile with { TokenLocked = locked };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -237,6 +255,12 @@ public sealed class SteamCredentialStore
             _logger.Warn(Tag, "The token could not be saved", error);
             return null;
         }
+    }
+
+    private string? TryReadExistingToken()
+    {
+        try { return File.Exists(_tokenPath) ? File.ReadAllText(_tokenPath) : null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private bool WriteProfile(SteamProfile profile)
@@ -249,7 +273,7 @@ public sealed class SteamCredentialStore
                 _logger.Warn(Tag, "The profile could not be encrypted");
                 return false;
             }
-            WriteAtomically(_profilePath, encrypted);
+            _writeAtomically(_profilePath, encrypted);
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -268,7 +292,10 @@ public sealed class SteamCredentialStore
             File.WriteAllText(temporary, contents);
             File.Move(temporary, path, overwrite: true);
         }
-        finally { File.Delete(temporary); }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
     }
 
     /// <summary>
@@ -331,8 +358,8 @@ public sealed class SteamCredentialStore
     }
 
     /// <summary>
-    /// The single file of earlier versions. Files written before Steam Guard data was dropped still carry a GuardData field, which reading
-    /// skips. Files written before offline play have no Steam ID, so the next Play asks Steam once and keeps it.
+    /// A sign-in in the single-file form. It may carry a GuardData field, which reading skips, and may lack a Steam ID, in which case
+    /// the next Play asks Steam once and keeps it.
     /// </summary>
     internal sealed class LegacyCredentials
     {

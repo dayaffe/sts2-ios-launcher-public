@@ -4,8 +4,8 @@ using Godot;
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// The desktop layout of one control (anchors, offsets, grow, scale, pivot, minimum size, size flags, visibility and
-/// spacing theme constants), captured before the first portrait edit so turning Portrait Mode off puts it back exactly.
+/// The desktop layout of one control (anchors, offsets, grow, scale, pivot, minimum size, size flags, clipping, visibility
+/// and spacing theme constants), captured before the first phone layout edit, so restoring the game's layout puts it back exactly.
 /// </summary>
 internal sealed class PortraitControlSnapshot
 {
@@ -18,6 +18,7 @@ internal sealed class PortraitControlSnapshot
     private readonly Vector2 _scale, _pivotOffset, _customMinimumSize;
     private readonly Control.SizeFlags _sizeFlagsHorizontal, _sizeFlagsVertical;
     private readonly Dictionary<string, (bool HasOverride, int Value)> _themeConstants = new();
+    private readonly bool _clipContents;
     private bool _visible;
 
     public bool CaptureVisible { get; private set; }
@@ -45,6 +46,7 @@ internal sealed class PortraitControlSnapshot
         _customMinimumSize = control.CustomMinimumSize;
         _sizeFlagsHorizontal = control.SizeFlagsHorizontal;
         _sizeFlagsVertical = control.SizeFlagsVertical;
+        _clipContents = control.ClipContents;
         CaptureVisible = captureVisible;
         _visible = control.Visible;
         foreach (string name in ThemeConstantNames)
@@ -73,6 +75,7 @@ internal sealed class PortraitControlSnapshot
         control.GrowHorizontal = _growHorizontal;
         control.GrowVertical = _growVertical;
         control.Scale = _scale;
+        control.ClipContents = _clipContents;
         control.PivotOffset = _pivotOffset;
         control.CustomMinimumSize = _customMinimumSize;
         control.SizeFlagsHorizontal = _sizeFlagsHorizontal;

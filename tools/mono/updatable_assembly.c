@@ -5,7 +5,7 @@
 // Mono 10.0.12 lets only an assembly built with DebuggableAttribute(DisableOptimizations) take hot reload updates. Mods patch
 // their own methods and each other's with updates, and some check their files' hashes,
 // so a mod cannot be rewritten to carry the attribute. An assembly loaded from the app's data folder, where the game and the
-// mods are, takes updates as it is. Embedded assemblies are not loaded from there, so the app's own code stays as it was.
+// mods are, takes updates as it is. Embedded assemblies are not loaded from there, so the app's own code takes no updates.
 #include <stdlib.h>
 #include <string.h>
 #include <mono/metadata/assembly.h>

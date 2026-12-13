@@ -63,9 +63,6 @@ public sealed class SteamLobbyService : IDisposable
     /// </summary>
     public event Action<IReadOnlyList<ulong>>? LobbiesLost;
 
-    /// <summary>The lobbies we are in.</summary>
-    public IReadOnlyCollection<ulong> Joined => _joined.Keys.ToArray();
-
     /// <summary>Creates a lobby we own and are in; null when Steam refused or could not be reached.</summary>
     public async Task<ulong?> CreateAsync(ELobbyType type, int maxMembers, CancellationToken ct)
     {

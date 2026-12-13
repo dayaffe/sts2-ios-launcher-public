@@ -1,49 +1,77 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
+using MegaCrit.Sts2.addons.mega_text;
+using MegaCrit.Sts2.Core.Localization;
+using STS2Mobile.Platform;
 
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// Stops a tap from taking a reward the player never saw. On a phone the card pick screen opened with no rewards list in
-/// sight: the phone's log showed the list did open, and two taps on one spot within a second took the gold and then the card reward
-/// that slid up under the finger. So a reward row takes no touch while the rewards window is still fading in, or until a short
-/// moment after the rows last moved (a reward taken, the list back from the card screen), and a finger already down when the
-/// rows settle cannot take one either (the game takes a reward on a release that follows a press on the same row). Lists
-/// that open in portrait only; reached by type name, as the host compiles against a stub that names only what it must.
+/// Keeps a moving loot row from awarding an item under the player's finger: a row takes touches once the list has faded in and
+/// the row itself stands still. A release with no press on the row takes nothing (the game awards on its own press and release).
+/// Opening a portrait card offer is reversible: Choose confirms the card on the next screen, so card rows open as the list fades in.
 /// </summary>
 internal sealed class PhoneRewardTapGuard
 {
     private const string ScreenTypeName = "MegaCrit.Sts2.Core.Nodes.Screens.NRewardsScreen";
-    private const ulong SettleMs = 350;
+    // A row that jumps (the game closes the gap left by a taken reward in one frame) waits this long: shorter than a deliberate
+    // tap after seeing the list move, longer than the second tap of a quick double tap.
+    private const ulong JumpHoldMs = 150;
+    private const float JumpDistance = 8f;
 
     private readonly Dictionary<ulong, ScreenState> _screens = new();
     private bool _failed;
 
     private sealed class ScreenState
     {
-        public string Layout = "";
-        public ulong SettledAt;
+        public Dictionary<ulong, Vector2> LastPositions = new();
+        public readonly Dictionary<ulong, ulong> HeldUntil = new();
         public readonly Dictionary<ulong, Control.MouseFilterEnum> Blocked = new();
     }
 
-    /// <summary>Whether reward rows on this screen take touches now (for the proof runs).</summary>
+    /// <summary>Whether reward rows on this screen take touches (for the proof runs).</summary>
     public static bool IsOpen(Control screen) =>
         Instance?._screens.TryGetValue(screen.GetInstanceId(), out ScreenState? s) == true && s.Blocked.Count == 0;
 
-    /// <summary>Reward lists now guarded (for the proof runs): 0 in landscape.</summary>
+    /// <summary>Reward lists being guarded (for the proof runs).</summary>
     public static int TrackedForProof() => Instance?._screens.Count ?? 0;
+
+    public bool HasVisibleScreen
+    {
+        get
+        {
+            foreach (ulong id in _screens.Keys)
+                if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen) &&
+                    screen.IsInsideTree() && screen.IsVisibleInTree())
+                    return true;
+            return false;
+        }
+    }
 
     internal static PhoneRewardTapGuard? Instance { get; private set; }
 
     public PhoneRewardTapGuard() => Instance = this;
+
+    internal static void LabelSkipRewards(Control screen)
+    {
+        if (screen.GetNodeOrNull<Control>("ProceedButton") is { } button &&
+            button.GetType().GetProperty("IsSkip")?.GetValue(button) is true &&
+            button.GetNodeOrNull<MegaLabel>("%Label") is { } label)
+        {
+            var caption = new LocString("gameplay_ui", "SKIP_REWARDS_BUTTON");
+            if (typeof(LocString).GetMethod("GetFormattedText", Type.EmptyTypes)?.Invoke(caption, null) is string text &&
+                !string.IsNullOrWhiteSpace(text)) label.SetTextAutoSize(text);
+        }
+    }
 
     public void OnNodeAdded(Node node)
     {
         if (_failed || node.GetType().FullName != ScreenTypeName) return;
         ulong id = node.GetInstanceId();
         if (_screens.ContainsKey(id)) return;
-        _screens[id] = new ScreenState { SettledAt = Time.GetTicksMsec() + SettleMs };
+        _screens[id] = new ScreenState();
         node.TreeExiting += () => _screens.Remove(id);
     }
 
@@ -68,7 +96,17 @@ internal sealed class PhoneRewardTapGuard
         {
             _failed = true;
             GD.PrintErr("Phone reward tap guard: turned off after an error: ", error);
+            // Turned off, it would never give back the rows it blocked, and the rewards could not be taken.
+            foreach (ScreenState state in _screens.Values) Unblock(state);
         }
+    }
+
+    private static void Unblock(ScreenState state)
+    {
+        foreach ((ulong rowId, Control.MouseFilterEnum filter) in state.Blocked)
+            if (GodotObject.InstanceFromId(rowId) is Control row && GodotObject.IsInstanceValid(row))
+                row.MouseFilter = filter;
+        state.Blocked.Clear();
     }
 
     private static void Step(Control screen, ScreenState state)
@@ -77,38 +115,35 @@ internal sealed class PhoneRewardTapGuard
         var rows = new List<Control>();
         CollectRows(container, rows, 0);
 
-        // Where the rows are, coarsely: a row taken, added or slid is a change.
-        var layout = new System.Text.StringBuilder();
+        float opacity = screen.GetNodeOrNull<CanvasItem>("Rewards")?.Modulate.A ?? 1f;
+        bool visible = screen.IsVisibleInTree();
+        bool shown = visible && opacity >= 0.99f;
+        bool offerVisible = SafeAreaCanvas.IsPortrait && visible && opacity > 0f;
+        var positions = new Dictionary<ulong, Vector2>();
+        ulong now = Time.GetTicksMsec();
         foreach (Control row in rows)
-            layout.Append(row.GetInstanceId()).Append(':').Append(MathF.Round(row.GlobalPosition.Y / 8f)).Append(';');
-        string now = layout.ToString();
-        ulong ticks = Time.GetTicksMsec();
-        if (now != state.Layout)
         {
-            state.Layout = now;
-            state.SettledAt = ticks + SettleMs;
-        }
-
-        bool fading = screen.GetNodeOrNull<CanvasItem>("Rewards") is { } window && window.Modulate.A < 0.99f;
-        bool guard = fading || ticks < state.SettledAt || !screen.IsVisibleInTree();
-
-        if (guard)
-        {
-            foreach (Control row in rows)
+            ulong rowId = row.GetInstanceId();
+            Vector2 position = row.GlobalPosition;
+            positions[rowId] = position;
+            bool seen = state.LastPositions.TryGetValue(rowId, out Vector2 last);
+            if (seen && last.DistanceSquaredTo(position) >= JumpDistance * JumpDistance) state.HeldUntil[rowId] = now + JumpHoldMs;
+            bool still = seen && last.DistanceSquaredTo(position) < 0.25f &&
+                (!state.HeldUntil.TryGetValue(rowId, out ulong until) || now >= until);
+            bool open = (shown && still) ||
+                (offerVisible && row.GetType().GetProperty("Reward")?.GetValue(row)?.GetType().Name == "CardReward");
+            if (open)
             {
-                ulong rowId = row.GetInstanceId();
-                if (state.Blocked.ContainsKey(rowId)) continue;
-                state.Blocked[rowId] = row.MouseFilter;
+                if (state.Blocked.Remove(rowId, out Control.MouseFilterEnum filter)) row.MouseFilter = filter;
+            }
+            else if (state.Blocked.TryAdd(rowId, row.MouseFilter))
+            {
                 row.MouseFilter = Control.MouseFilterEnum.Ignore;
             }
         }
-        else if (state.Blocked.Count > 0)
-        {
-            foreach ((ulong rowId, Control.MouseFilterEnum filter) in state.Blocked)
-                if (GodotObject.InstanceFromId(rowId) is Control row && GodotObject.IsInstanceValid(row))
-                    row.MouseFilter = filter;
-            state.Blocked.Clear();
-        }
+        state.LastPositions = positions;
+        foreach (ulong gone in state.Blocked.Keys.Where(id => !positions.ContainsKey(id)).ToList()) state.Blocked.Remove(gone);
+        foreach (ulong gone in state.HeldUntil.Keys.Where(id => !positions.ContainsKey(id)).ToList()) state.HeldUntil.Remove(gone);
     }
 
     /// <summary>The reward buttons in the list, also those inside a linked set (a choice of one of several rewards).</summary>

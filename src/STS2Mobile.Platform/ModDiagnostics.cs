@@ -36,7 +36,7 @@ public sealed record ModIssue(string ModId, ModIssueKind Kind, string Text);
 
 /// <summary>
 /// The checks the game's loader makes when it starts (dependencies, their versions, the game version), made in the launcher
-/// first so the player can fix them before reopening.
+/// first so the player can fix them before the game starts.
 /// </summary>
 public static class ModDiagnostics
 {

@@ -251,12 +251,12 @@ public static class ModPackageImport
             // A pack is read only once staged, so a mod whose pack holds a script is asked about here; one with a DLL was asked first.
             if (scripted.Count > 0)
                 return CodeQuestion(scripted);
+            Publish(placements);
             foreach (var placement in placements)
                 if (placement.Decision != null) permissions.Write(placement.Mod.Id, placement.Decision);
-            Publish(placements);
             string[] ids = [.. placements.Select(placement => placement.Mod.Id)];
             return new(ModImportStatus.Installed, ids, (ids.Length == 1
-                ? $"{ids[0]} was added. It is prepared when the app opens again." : $"{Join(ids)} were added. They are prepared when the app opens again.")
+                ? $"{ids[0]} was added. It is prepared when the game next starts." : $"{Join(ids)} were added. They are prepared when the game next starts.")
                 + (omitted > 0 ? $" Removed {omitted} known export-only files from {(ids.Length == 1 ? "its prepared pack" : "their prepared packs")}." : ""));
         }
         finally
@@ -314,7 +314,8 @@ public static class ModPackageImport
         foreach (string file in Directory.EnumerateFiles(installed, "*", SearchOption.AllDirectories))
         {
             string relative = Path.GetRelativePath(installed, file);
-            if (!Path.GetExtension(file).Equals(".cfg", StringComparison.OrdinalIgnoreCase) || relative == replacedRelayConfig) continue;
+            if (!Path.GetExtension(file).Equals(".cfg", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(relative, replacedRelayConfig, StringComparison.OrdinalIgnoreCase)) continue;
             string destination = Path.Combine(incoming, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(file, destination, overwrite: true);

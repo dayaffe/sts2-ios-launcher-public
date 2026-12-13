@@ -63,7 +63,12 @@ public sealed class ModImportTests
     [InlineData("an encrypted script", "encrypted scripts")]
     [InlineData("a C# source", "C# sources")]
     [InlineData("the engine's script list", "needs to start")]
+    [InlineData("a remapped engine cache", "needs to start")]
     [InlineData("a replaced app scene", "needs to start")]
+    [InlineData("a remapped app scene", "needs to start")]
+    [InlineData("an imported app scene", "needs to start")]
+    [InlineData("a chained remapped app scene", "needs to start")]
+    [InlineData("a remapped project file", "needs to start")]
     [InlineData("a compressed resource", "compressed resource")]
     [InlineData("an encrypted pack", "encrypted")]
     [InlineData("a file removal", "removes")]
@@ -79,7 +84,12 @@ public sealed class ModImportTests
             "an encrypted script" => TestPack.Build(("hack.gde", [1, 2])),
             "a C# source" => TestPack.Build(("Mod/Entry.cs", Text("using Godot;"))),
             "the engine's script list" => TestPack.Build((".godot/global_script_class_cache.cfg", [1])),
+            "a remapped engine cache" => TestPack.Build((".godot/global_script_class_cache.cfg.remap", [1])),
             "a replaced app scene" => TestPack.Build(("Launcher.tscn", [1])),
+            "a remapped app scene" => TestPack.Build(("Launcher.tscn.remap", Text("path=\"res://evil.tscn\""))),
+            "an imported app scene" => TestPack.Build(("Launcher.tscn.import", [1])),
+            "a chained remapped app scene" => TestPack.Build(("LAUNCHER.TSCN.REMAP.IMPORT", [1])),
+            "a remapped project file" => TestPack.Build(("project.godot.remap", [1])),
             "a compressed resource" => TestPack.Build(("x.res", Text("RSCCdata"))),
             "an encrypted pack" => TestPack.Make([("a.png", Art)], packFlags: 1),
             "a file removal" => TestPack.Make([("images/card.png", Art)], fileFlags: 2),

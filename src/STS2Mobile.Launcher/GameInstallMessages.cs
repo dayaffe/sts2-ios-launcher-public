@@ -6,9 +6,7 @@ namespace STS2Mobile.Launcher;
 /// <summary>What the player reads about getting the game: plain sentences that say what happened to their files and what to do.</summary>
 public static class GameInstallMessages
 {
-    public const string Kept = "Your saves and Steam sign-in stay on this iPhone.";
     public const string ChooseVersion = "Which version of the game do you want?\nSteam's normal version (Stable), or its beta. Saves do not always move between them.";
-    public const string Untested = "This build has not been tested with this app. The app patches it on this iPhone after the download, and if a change the game needs cannot be made to this build, it tells you then.";
     public const string UntestedChecked = "This build has not been tested with this app, but its code was checked first: every change the game needs fits it, and it has everything the app's code uses.";
     public const string BetaToStable = "Saves made in the beta may not open in Stable.";
     private const double Gigabyte = 1_000_000_000;
@@ -25,7 +23,7 @@ public static class GameInstallMessages
     /// <summary>The branch as the player knows it: Stable or Beta.</summary>
     public static string Name(string branch) => branch == GameInstaller.BetaBranch ? "Beta" : "Stable";
 
-    /// <summary>Which build, and whether this app has tested it: "v0.114.0, tested" or "build 23811903, untested".</summary>
+    /// <summary>Which build, and whether this app has tested it: "v0.115.0, tested" or "build 23811903, untested".</summary>
     public static string Describe(GameVersionCheck check) => check.Profile is { } profile
         ? $"v{profile.Version}, tested"
         : check.Build is { BuildId: > 0 } build ? $"build {build.BuildId}, untested" : "untested";
@@ -67,7 +65,7 @@ public static class GameInstallMessages
     /// <summary>The installed game came from the other branch, so replacing it is a switch, and the saves are backed up first.</summary>
     public static bool IsSwitch(InstalledBuild? installed, string branch) => installed is { Branch.Length: > 0 } && installed.Branch != branch;
 
-    /// <summary>The installed game, as the version screen and the confirmations name it: "v0.114.0, Beta, tested".</summary>
+    /// <summary>The installed game, as the version screen and the confirmations name it: "v0.115.0, Beta, tested".</summary>
     public static string Describe(InstalledBuild installed)
     {
         string branch = InstalledBuild.BranchName(installed.Branch);
@@ -93,8 +91,6 @@ public static class GameInstallMessages
 
     /// <summary>The result the player sees when a download stopped or never started; <paramref name="why"/> says which and what to do.</summary>
     public static Notice NotDownloaded(string why) => Notice.Failure("Not downloaded", why);
-
-    public static Notice DeletedNotice => DeletedNoticeFor();
 
     public static Notice DeletedNoticeFor(string device = "iPhone") => Notice.Success("Game deleted", DeletedOn(device));
 

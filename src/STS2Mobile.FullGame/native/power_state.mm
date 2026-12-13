@@ -37,9 +37,9 @@ static CGFloat STS2ReadRenderScale(void) {
 
 // A whole number, never below 1. The engine sizes its window and drawing surface as an integer size times this scale, and
 // Godot's Vector2i multiplies by an integer, so a fraction is cut off there while touches are mapped with the full one. On a
-// 3x iPhone 67% gave 2.0 and worked by luck; on a 2x iPad it gave 1.33, drawn at 1, and every touch landed a third too far
-// down and right. Rounding down keeps the choice a lower resolution: on a 2x iPad 67% and 83% both draw at 1, and
-// on a 3x iPhone 83% draws at 2, like 67%.
+// 3x iPhone 67% gives 2.0, but on a 2x iPad it gives 1.33, which would draw at 1 while touches use 1.33, so every touch
+// would land a third too far down and right. Rounding down keeps the choice a lower resolution: on a 2x iPad 67% and
+// 83% both draw at 1, and on a 3x iPhone 83% draws at 2, like 67%.
 static CGFloat STS2ScreenScale(id self, SEL _cmd) {
 	CGFloat scale = ((CGFloat (*)(id, SEL))gScreenScale)(self, _cmd);
 	return MAX(1.0, floor(scale * gRenderScale + 0.01));
@@ -103,7 +103,7 @@ __attribute__((constructor)) static void STS2InstallRenderScale(void) {
 		}
 		// Looked up by name: a message to UIScreen would run +[UIScreen initialize] here, while the image loads. Under
 		// LiveContainer the app is loaded by dlopen into a process whose UIKit is already starting, and that initialize waits
-		// for UIKit's configuration loader, so the launch hung on a black screen whenever a lower resolution was set.
+		// for UIKit's configuration loader, so the launch would hang on a black screen whenever a lower resolution is set.
 		// Neither class_getInstanceMethod nor method_setImplementation sends +initialize.
 		Class screen = objc_getClass("UIScreen");
 		Method method = screen ? class_getInstanceMethod(screen, @selector(scale)) : NULL;

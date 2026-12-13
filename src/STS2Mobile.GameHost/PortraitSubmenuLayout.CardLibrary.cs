@@ -32,7 +32,7 @@ internal static partial class PortraitSubmenuLayout
     /// height); its bottom tickboxes (Multiplayer Cards, View Stats, View Upgrades) end above the back button instead of
     /// under it. The grid starts at the sidebar's new edge with a wider scroll area, so it keeps two cards to a row.
     /// </summary>
-    private static void LayoutCardLibrary(Control screen, float w, float h, Action<Control> capture)
+    private static void LayoutCardLibrary(Control screen, float h, Action<Control> capture)
     {
         const float k = CardLibrarySidebarScale;
         float sidebarWidth = CardLibrarySidebarWidth * k;

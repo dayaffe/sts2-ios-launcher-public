@@ -32,7 +32,7 @@ public enum LauncherIconKind
 }
 
 /// <summary>
-/// Procedural vector icons drawn cleanly through Godot's canvas draw signal, requiring no image assets.
+/// Vector icons drawn through Godot's canvas draw signal, so they need no image assets.
 /// </summary>
 public static class LauncherIcons
 {
@@ -122,7 +122,7 @@ public static class LauncherIcons
                 break;
 
             case LauncherIconKind.Settings:
-                // Clean 8-tooth gear icon
+                // Gear with eight teeth
                 c.DrawArc(center, m * 0.24f, 0, Mathf.Tau, 28, color, stroke * 0.85f, true);
                 c.DrawArc(center, m * 0.09f, 0, Mathf.Tau, 20, color, stroke * 0.75f, true);
                 for (int tooth = 0; tooth < 8; tooth++)
@@ -134,7 +134,7 @@ public static class LauncherIcons
                 break;
 
             case LauncherIconKind.Tools:
-                // Sliders icon (clean iOS utility look)
+                // Sliders
                 c.DrawLine(new(w * 0.18f, h * 0.32f), new(w * 0.82f, h * 0.32f), color, stroke * 0.8f, true);
                 c.DrawCircle(new(w * 0.36f, h * 0.32f), m * 0.09f, color);
                 c.DrawLine(new(w * 0.18f, h * 0.68f), new(w * 0.82f, h * 0.68f), color, stroke * 0.8f, true);

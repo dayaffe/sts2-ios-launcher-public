@@ -7,10 +7,12 @@ namespace STS2Mobile.Steam.Abstractions;
 public interface ITokenVault
 {
     /// <summary>
-    /// Encrypts <paramref name="plaintext"/>, with the key locked to the device owner when <paramref name="lockToOwner"/> and the device
-    /// allows it. <paramref name="locked"/> says whether it was. Throws <see cref="InvalidOperationException"/> when the key store fails.
+    /// Encrypts <paramref name="plaintext"/> under a new key without touching the key protecting <paramref name="existingCiphertext"/>,
+    /// invokes <paramref name="commit"/> with the sealed value, and retires superseded keys only after <paramref name="commit"/> returns.
+    /// When <paramref name="requireLock"/> is true and the device cannot lock a key to the owner, returns false without rotating any key or
+    /// calling <paramref name="commit"/>. Throws <see cref="InvalidOperationException"/> when the key store fails.
     /// </summary>
-    string Seal(string plaintext, bool lockToOwner, out bool locked);
+    bool Seal(string plaintext, bool lockToOwner, bool requireLock, string? existingCiphertext, Action<string> commit, out bool locked);
 
     /// <summary>
     /// Null when the key is gone or the value is not one it sealed. Throws <see cref="InvalidOperationException"/> when the key store fails,
@@ -18,6 +20,6 @@ public interface ITokenVault
     /// </summary>
     string? Open(string ciphertext);
 
-    /// <summary>Deletes the key. Throws <see cref="InvalidOperationException"/> when the key store fails.</summary>
+    /// <summary>Deletes all keys held by the vault. Throws <see cref="InvalidOperationException"/> when the key store fails.</summary>
     void DeleteKey();
 }

@@ -9,6 +9,7 @@
 //   MonoBuildTool check-assembly-references <publish folder> <names absent by design, comma separated> <root dll>...
 //                                                       every assembly the roots need is in the publish folder
 //   MonoBuildTool list-game-references <dll>...         prints the game members the dlls use, the list the patcher embeds
+//   MonoBuildTool check-optimized <dll>...              fails if any assembly carries DebuggableAttribute(DisableOptimizations)
 using Mono.Cecil;
 using STS2Mobile.GamePatcher;
 using STS2Mobile.Tools.Mono;
@@ -45,8 +46,13 @@ try
             Console.Write(GameReferenceList.Text(GameReferenceList.Of(modules)));
             foreach (var module in modules) module.Dispose();
             return 0;
+        case ["check-optimized", .. var paths] when paths.Length > 0:
+            var unoptimized = OptimizedAssemblies.Unoptimized(paths);
+            foreach (var name in unoptimized)
+                Console.WriteLine(name);
+            return unoptimized.Count == 0 ? 0 : 1;
         default:
-            Console.Error.WriteLine("Usage: MonoBuildTool strip-fnptr-mods|rewrite-callables|verify-godotsharp|list-pinvokes|check-game-references|check-assembly-references|list-game-references ...");
+            Console.Error.WriteLine("Usage: MonoBuildTool strip-fnptr-mods|rewrite-callables|verify-godotsharp|list-pinvokes|check-game-references|check-assembly-references|list-game-references|check-optimized ...");
             return 2;
     }
 }

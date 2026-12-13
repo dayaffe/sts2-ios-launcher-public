@@ -135,41 +135,24 @@ next, after a backup of your saves); and **About** shows the app's version, what
 components it holds. None of them touch your saves without asking. After Unlock all, do not press Send under
 Cloud saves if you want to keep the progress you have on a computer.
 
-## Touch controls
+## Playing in portrait
 
-The game starts in landscape, or upright when **Start in Portrait** is picked in launcher **Settings**. In either orientation, drag a hand card to play it in one motion, tap a card to
-raise it upright in place in the hand with its keyword tips (tap empty space or tap it again to lower it,
-or tap another card to switch), or long press to open full inspection with View Upgrades. In landscape the card
-follows your finger until the targeting arrow appears. Touch controls give haptic feedback, which can be turned
-off under **Settings > Graphics** or launcher **Settings**. Tap a pile to see its cards and use Back
-to return to the fight. On the loot screen, tap an owned potion to read its effect. Tap outside the potion menu to dismiss it.
-In portrait, tap **Add a card to your deck** once to open the offer.
-When choosing cards from a grid, drag from a card to scroll or hold a card to inspect it. Back keeps your
-marked copies. In grids where you can mark several cards up to a fixed maximum, the prompt shows how many
-you have marked. Hold a card reward to inspect it and any cards it creates before deciding. **Skip** returns
-to the loot list. **Skip Rewards** leaves that list. For a card or relic choice, tap an item to select it.
-**Choose** takes the selection. When both actions are available, **Skip** is on the left and **Choose** is
-on the right. In the shop, tap a card to read its name and rules beside **Buy**. Tap another offer
-to compare. To purchase the selected item at the displayed price, tap **Buy** or tap the item again.
-In landscape, the combat hand sits low as in Slay the Spire 1 on iOS. Each card shows its cost, title, and art above
-the Home indicator, and a tap raises it whole to read its text. Deck and pile grids show five larger cards per row.
-The Ascension badge sits beside the character portrait. The Top Bar, Potions, Relics, Energy, End Turn, and the
-Draw and Discard piles are sized for a phone, and hover tips keep clear of enemy intents. The Map Legend is a drawer
-that folds away, and map nodes have larger touch areas that do not overlap. The map shows as many floors as on a
-computer. Rewards, the Shop, deck and pile grids, Events, the Rest Site, Pause, Settings, Character Select, the Main
-Menu, Game Over, and tutorial tips are larger.
-
-Landscape uses **Safe area** screen fit by default, adding black side bars beside the notch or Dynamic Island so nothing at the
+The game starts in landscape and plays as it does on a desktop, with a touch as the mouse. By default, landscape
+uses **Safe area** screen fit, adding black side bars beside the notch or Dynamic Island so nothing at the
 edges is clipped; you can switch live between **Safe area** and **Full screen** (edge-to-edge) in the game's
 **Settings > Graphics** or in launcher **Settings**. To play with the iPhone upright, open the game's
 **Settings > Graphics** and turn on **Portrait Mode** (or pick **Start in Portrait** in launcher **Settings**);
 the game turns at once, also in the middle of a run, and turning it off goes back to landscape. **Set Portrait
 as Default**, shown while Portrait Mode is on, starts the game upright the next time.
 
-In portrait, open the deck from the top bar to browse three cards per row. Swipe to scroll and tap a card
-to read its details. You can change the sort order and toggle **View Upgrades** while scrolled down.
-To aim an attack, drag toward an enemy. The card lifts a little above its spot in your hand and stays there
-while the arrow follows your finger. Release on the enemy to play it, or drag back to cancel.
+In portrait every screen is laid out for the narrow screen, with buttons and text sized for a finger:
+
+- Drag a card to play it. Tap or long press a card to read it and its tips.
+- Cards, relics and shop items are taken only after a confirm: tap one, then **Choose** (in the shop, tap it
+  again to buy), so a stray tap takes nothing.
+- A scroll that starts on a card scrolls.
+
+Portrait Mode changes nothing in landscape.
 
 ## Every 7 days, with a free Apple ID
 

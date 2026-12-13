@@ -6,17 +6,23 @@ using STS2Mobile.Platform;
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// Keeps hand cards on the phone layout's paths, in portrait and in landscape, when the game re-lays out the hand for a desktop.
+/// Keeps hand cards on their portrait paths when the game re-lays out the hand for a desktop.
 /// The game's layout (<c>NPlayerHand.RefreshLayout</c>) runs on every card drawn, played, focused, cancelled, or removed
-/// and gives every card a desktop target (in portrait about 490 units below its slot); setting a target moves the card one
-/// animation step at once before the phone layout's pass can retarget it. Recording each card's rendered place (at
-/// <c>ProcessFrame</c> and <c>FramePreDraw</c>) makes it possible to restore any card whose target the game overwrote and clamp
-/// slow-frame lerp overshoots so remaining cards glide monotonically toward their slots.
+/// and gives every card a desktop target, about 490 units below its portrait slot; setting a target moves the card one
+/// animation step at once before the portrait pass can retarget it. Recording each card's rendered place (at
+/// <c>ProcessFrame</c> and <c>FramePreDraw</c>) lets us restore any card whose target the game overwrote and clamp
+/// slow-frame lerp overshoots so remaining cards glide monotonically toward their portrait slots.
 /// </summary>
 internal sealed class HandStillness
 {
     private readonly Dictionary<ulong, Place> _records = new();
     private int _passes;
+
+    /// <summary>
+    /// For the <c>phone-notes</c> proof run only: restores a card only when its own slot did not change, so the proof can
+    /// contrast the old rule with the current one. Never set outside that proof.
+    /// </summary>
+    internal static bool ProofOldRule;
 
     private struct Place
     {
@@ -31,11 +37,12 @@ internal sealed class HandStillness
 
     /// <summary>
     /// Before setting the holder's target to its slot: when the last pass (this frame or the one before) left the holder
-    /// with a slot target and the game has overwritten it since, put the holder back where that pass left it.
+    /// with a portrait target and the game has overwritten it since, put the holder back where that pass left it.
     /// A record from an older frame (the card was held, or out of the hand) is not used: the card starts from where it is.
     /// </summary>
     public bool RestoreIfRetargeted(
         Control holder,
+        Vector2 slot,
         Vector2 currentTarget,
         Vector2 currentTargetScale,
         float currentTargetAngle)
@@ -54,7 +61,10 @@ internal sealed class HandStillness
             currentTarget.X,
             currentTarget.Y,
             currentTargetScale.X,
-            currentTargetAngle);
+            currentTargetAngle,
+            slot.X,
+            slot.Y,
+            legacySameSlotOnly: ProofOldRule);
 
         if (!retargeted)
             return false;
@@ -66,7 +76,7 @@ internal sealed class HandStillness
     }
 
     /// <summary>
-    /// Clamps a moving card that stepped past its unchanged slot target on a slow frame (<c>dt * speed &gt; 1</c>).
+    /// Clamps a moving card that stepped past its unchanged portrait target on a slow frame (<c>dt * speed &gt; 1</c>).
     /// </summary>
     public void ClampOvershoot(Control holder, Vector2 targetPos, Vector2 targetScale, float targetAngle)
     {
@@ -99,17 +109,17 @@ internal sealed class HandStillness
             holder.RotationDegrees = clampedAngle;
     }
 
-    /// <summary>After setting the holder's target to its slot: records the slot target and where the holder is now.</summary>
-    public void Record(Control holder, Vector2 target, Vector2 targetScale, float targetAngle, Transform2D? poseInHand = null)
+    /// <summary>After setting the holder's target to its slot: records the portrait target and where the holder is now.</summary>
+    public void Record(Control holder, Vector2 target, Vector2 targetScale, float targetAngle)
     {
         _records[holder.GetInstanceId()] = new Place
         {
             Target = target,
             TargetScale = targetScale,
             TargetAngle = targetAngle,
-            Position = poseInHand?.Origin ?? holder.Position,
-            Scale = poseInHand?.Scale ?? holder.Scale,
-            Rotation = poseInHand is { } pose ? Mathf.RadToDeg(pose.Rotation) : holder.RotationDegrees,
+            Position = holder.Position,
+            Scale = holder.Scale,
+            Rotation = holder.RotationDegrees,
             Frame = Engine.GetProcessFrames(),
         };
         if (++_passes % 600 == 0)

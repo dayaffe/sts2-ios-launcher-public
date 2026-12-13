@@ -37,7 +37,6 @@ public sealed partial class PhoneGraphics : Node
     private readonly PhoneRewardTapGuard _rewardTapGuard = new();
     private readonly PhoneChoiceConfirm _choiceConfirm = new();
     private readonly PhoneHaptics _haptics = new();
-    private readonly InspectRelicPaging _relicPaging = new();
     private readonly long _origin = Stopwatch.GetTimestamp();
     private PhoneGraphicsSettings _settings = PhoneGraphicsSettings.Default;
     private string _path = "";
@@ -51,8 +50,6 @@ public sealed partial class PhoneGraphics : Node
     private Control? _portraitDefaultDivider;
     private Control? _screenFitRow;
     private Control? _screenFitDivider;
-    private Control? _potionPopup;
-    private bool _disabled;
 
     public override void _Ready()
     {
@@ -69,8 +66,6 @@ public sealed partial class PhoneGraphics : Node
             GetTree().NodeAdded += OnNodeAdded;
             _touchCards.Attach(GetTree());
             _touchScroll.Attach(GetTree());
-            _cardRewardChoice.TouchPressed += _touchScroll.OnRewardPressed;
-            _choiceConfirm.TouchPressed += _touchScroll.OnRewardPressed;
             GetTree().ProcessFrame += OnTouchFrame;
         }
         catch (Exception error)
@@ -79,16 +74,12 @@ public sealed partial class PhoneGraphics : Node
         }
     }
 
-    public override void _ExitTree() => Detach();
-
-    private void Detach()
+    public override void _ExitTree()
     {
+        _haptics.Detach();
         _portraitLayout.Detach();
         _touchCards.Detach();
-        _cardRewardChoice.TouchPressed -= _touchScroll.OnRewardPressed;
-        _choiceConfirm.TouchPressed -= _touchScroll.OnRewardPressed;
         _touchScroll.Detach();
-        _haptics.Detach();
         if (GetTree() is { } tree)
         {
             if (IsInstanceValid(tree.Root)) tree.Root.WindowInput -= OnWindowInput;
@@ -97,24 +88,28 @@ public sealed partial class PhoneGraphics : Node
         }
     }
 
-    // Hand cards, hover tips, card reward choice, the reward tap guard, confirmed choices and relic paging run in both orientations.
+    // Hand cards under a finger and hover tips kept on screen; cards, relics and shop items taken only after a
+    // confirm (Choose, the game's own confirm, or a second tap in the shop). Portrait only: in landscape the game plays as it
+    // does on a desktop, with a touch as the mouse. The three screen passes below still run in landscape,
+    // where they do nothing unless a screen opened in portrait is still open: such a screen keeps its confirm until it closes,
+    // so turning Portrait Mode off over an open choice leaves it working.
     private void OnTouchFrame()
     {
         if (!_gameRunning) return;
-        SceneTree tree = GetTree();
-        _touchCards.OnProcessFrame(tree);
-        _hoverTips.OnProcessFrame(tree);
+        if (SafeAreaCanvas.IsPortrait)
+        {
+            SceneTree tree = GetTree();
+            _touchCards.OnProcessFrame(tree);
+            _hoverTips.OnProcessFrame(tree);
+        }
         _cardRewardChoice.OnProcessFrame();
         _rewardTapGuard.OnProcessFrame();
         _choiceConfirm.OnProcessFrame();
-        _relicPaging.OnProcessFrame();
-        _touchCards.SetHandHiddenBehindRewards(_rewardTapGuard.HasVisibleScreen || _cardRewardChoice.HasVisibleScreen);
     }
 
     /// <summary>Called once the real game has started and its settings save is loaded.</summary>
     public void GameStarted()
     {
-        if (_disabled) return;
         try
         {
             // Reload from disk so changes made on the launcher's Settings screen after _Ready() take effect
@@ -175,7 +170,6 @@ public sealed partial class PhoneGraphics : Node
     private void OnWindowInput(InputEvent input)
     {
         _choiceConfirm.OnWindowInput(input);
-        _cardRewardChoice.OnWindowInput(input);
         if (input is InputEventScreenTouch touch)
         {
             if (touch.Pressed) _touches.Add(touch.Index);
@@ -187,35 +181,36 @@ public sealed partial class PhoneGraphics : Node
 
     private void OnNodeAdded(Node node)
     {
-        if (node is Control selection && selection.GetType().BaseType?.Name == "NCardGridSelectionScreen")
-            selection.Connect(Node.SignalName.Ready, Callable.From(() => PhoneSelectionCount.Attach(selection)), (uint)ConnectFlags.OneShot);
-        if (node is Control rewards && rewards.GetType().Name == "NRewardsScreen")
-            rewards.Connect(Node.SignalName.Ready, Callable.From(() => PhoneRewardTapGuard.LabelSkipRewards(rewards)), (uint)ConnectFlags.OneShot);
-        if (node is Control popup && popup.GetType().FullName == "MegaCrit.Sts2.Core.Nodes.Potions.NPotionPopup")
-        {
-            _potionPopup = popup;
-            popup.TreeExiting += () => { if (_potionPopup == popup) _potionPopup = null; };
-        }
-        _choiceConfirm.OnNodeAdded(node);
-        _cardRewardChoice.OnNodeAdded(node);
         _haptics.OnNodeAdded(node);
-        _rewardTapGuard.OnNodeAdded(node);
-        _relicPaging.OnNodeAdded(node);
+        // Choice screens, reward lists and shop slots get the tap-then-confirm behaviour only in portrait (see AdoptOpenScreens
+        // for the ones already open when Portrait Mode is turned on).
+        if (SafeAreaCanvas.IsPortrait)
+        {
+            _cardRewardChoice.OnNodeAdded(node);
+            _rewardTapGuard.OnNodeAdded(node);
+            _choiceConfirm.OnNodeAdded(node);
+        }
         if (node is NSettingsScreen screen)
             screen.Connect(Node.SignalName.Ready, Callable.From(() => AddRows(screen)), (uint)ConnectFlags.OneShot);
     }
 
-    public override void _Input(InputEvent input)
+    /// <summary>
+    /// Portrait Mode was turned on with the game running: choice screens, reward lists and shop slots that are already open
+    /// get the portrait behaviour too. They need it: in the portrait layout the game's own take on release does not fire for a
+    /// still tap on a reward card, so a screen left as it was could only be skipped (<c>switch-mid-choice</c>).
+    /// </summary>
+    private void AdoptOpenScreens()
     {
-        // The game closes the popup on an outside release. Keep its matching press off the loot underneath.
-        if (_potionPopup is { } popup && input is InputEventMouseButton
-            { Pressed: true, ButtonIndex: MouseButton.Left } mouse && mouse.Device == InputEvent.DeviceIdEmulation &&
-            popup.IsVisibleInTree() && !new Rect2(Vector2.Zero, popup.Size).HasPoint(popup.GetLocalMousePosition()))
+        var pending = new Stack<Node>();
+        pending.Push(GetTree().Root);
+        while (pending.Count > 0)
         {
-            popup.GetViewport().SetInputAsHandled();
-            return;
+            Node node = pending.Pop();
+            _cardRewardChoice.OnNodeAdded(node);
+            _rewardTapGuard.OnNodeAdded(node);
+            _choiceConfirm.OnNodeAdded(node);
+            foreach (Node child in node.GetChildren()) pending.Push(child);
         }
-        _touchCards.OnInput(GetViewport(), input);
     }
 
     private void AddRows(NSettingsScreen screen)
@@ -228,8 +223,8 @@ public sealed partial class PhoneGraphics : Node
             {
                 if (content.GetNodeOrNull<CanvasItem>(name) is not { } row) continue;
                 row.Visible = false;
-                // A row's dropdown is drawn by the panel over the row while the row's anchor is shown, so hiding
-                // only the row would leave it over the first row shown.
+                // A row's dropdown is drawn by the panel over the row, shown while the row's anchor is: with
+                // only the row hidden it was left over the first row shown. Hiding the anchor hides it for good.
                 foreach (Node child in row.GetChildren())
                     if (child is CanvasItem anchor && child.GetType().Name == "NDropdownPositioner") anchor.Visible = false;
             }
@@ -244,10 +239,11 @@ public sealed partial class PhoneGraphics : Node
                 {
                     Store(_settings.WithPortraitMode(choice == 1));
                     RefreshOrientationRows();
-                    _hoverTips.Release();
+                    if (!_settings.PortraitMode) _hoverTips.Release();
                     _portraitLayout.Apply(GetTree(), _settings.PortraitMode);
+                    if (_settings.PortraitMode) AdoptOpenScreens();
                 },
-                out _, out _, out _, subtitle: "Off keeps the game in landscape. On switches to portrait now.");
+                out _, out _, out _, subtitle: "Landscape is locked initially. Toggle to play in Portrait.");
             index = AddRow(content, template, divider, index, "Set Portrait as Default", () => OffOn,
                 () => _settings.PortraitDefault ? 1 : 0,
                 choice => Store(_settings.WithPortraitDefault(choice == 1)),
@@ -260,19 +256,9 @@ public sealed partial class PhoneGraphics : Node
                     ScreenFit fit = choice == 1 ? ScreenFit.FullScreen : ScreenFit.SafeArea;
                     Store(_settings with { ScreenFit = fit });
                     _portraitLayout.ApplyScreenFit(fit);
-                    PhoneHaptics.Selection();
                 },
                 out _, out _screenFitRow, out _screenFitDivider,
                 subtitle: "Landscape only. Safe Area clears the notch; Full Screen fills the display.");
-            index = AddRow(content, template, divider, index, "In-Game Haptics", () => OffOn,
-                () => _settings.HapticsEnabled ? 1 : 0,
-                choice =>
-                {
-                    Store(_settings with { HapticsEnabled = choice == 1 });
-                    PhoneHaptics.Selection();
-                },
-                out _, out _, out _,
-                subtitle: "Taptic feedback for cards, choices, purchases, and the map.");
             index = AddRow(content, template, divider, index, "Battery Saver",
                 () => _settings.Preset == BatteryPreset.Custom ? PresetChoicesWithCustom : PresetChoices,
                 () => (int)_settings.Preset, choice => Store(_settings.WithPreset((BatteryPreset)choice)), out _, out _, out _);
@@ -318,12 +304,11 @@ public sealed partial class PhoneGraphics : Node
             Name = "Phone" + title.Replace(" ", ""),
             CustomMinimumSize = subtitle == null
                 ? template.CustomMinimumSize
-                : new Vector2(template.CustomMinimumSize.X, Math.Max(template.CustomMinimumSize.Y, 96f)),
+                : new Vector2(template.CustomMinimumSize.X, Math.Max(template.CustomMinimumSize.Y, 88f)),
         };
         foreach (string side in new[] { "left", "top", "right", "bottom" })
         {
             int margin = template.GetThemeConstant("margin_" + side) + (side == "left" ? indentLeft : 0);
-            if (subtitle != null && side is "top" or "bottom") margin += 10;
             row.AddThemeConstantOverride("margin_" + side, margin);
         }
         label = (MegaRichTextLabel)template.GetNode<MegaRichTextLabel>("Label").Duplicate();
@@ -341,28 +326,25 @@ public sealed partial class PhoneGraphics : Node
                 SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
-            textMargin.AddThemeConstantOverride("margin_right", 344);
+            textMargin.AddThemeConstantOverride("margin_right", 336);
             var textStack = new VBoxContainer
             {
                 SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
                 SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
-            textStack.AddThemeConstantOverride("separation", 4);
+            textStack.AddThemeConstantOverride("separation", 2);
             textStack.AddChild(label);
             var sub = new Label
             {
-                Name = "Subtitle",
                 Text = subtitle,
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
-                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-                CustomMinimumSize = new Vector2(1f, 0f),
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
             sub.AddThemeColorOverride("font_color", new Color(0.66f, 0.75f, 0.80f, 1f));
             sub.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.45f));
             sub.AddThemeConstantOverride("outline_size", 6);
-            sub.AddThemeFontSizeOverride("font_size", 25);
+            sub.AddThemeFontSizeOverride("font_size", 18);
             if (label.GetThemeFont("normal_font") is { } font)
                 sub.AddThemeFontOverride("font", font);
             textStack.AddChild(sub);
@@ -386,7 +368,6 @@ public sealed partial class PhoneGraphics : Node
     {
         if (settings == _settings) return;
         _settings = settings;
-        PhoneHaptics.Enabled = _settings.HapticsEnabled;
         try
         {
             _settings.Save(_path);
@@ -396,7 +377,7 @@ public sealed partial class PhoneGraphics : Node
             GD.PushError("Phone graphics not saved: " + error.Message);
         }
         GD.Print("Phone graphics: ", _settings.Describe(_appliedFactor));
-        // A preset moves several rows at once; show every row's current value.
+        // A preset moves several rows at once; show every row as it now stands.
         foreach (PhoneOptionPaginator row in _rows)
             if (IsInstanceValid(row) && row.IsInsideTree()) row.SetFromSettings();
         if (_resolutionLabel != null && IsInstanceValid(_resolutionLabel)) _resolutionLabel.Text = ResolutionTitle();
@@ -412,9 +393,7 @@ public sealed partial class PhoneGraphics : Node
     private void Disable(Exception error)
     {
         GD.PushError("Phone graphics disabled: " + error.GetType().Name + ": " + error.Message);
-        _disabled = true;
         _gameRunning = false;
         SetProcess(false);
-        Detach();
     }
 }

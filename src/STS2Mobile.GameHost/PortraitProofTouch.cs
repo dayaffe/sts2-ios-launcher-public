@@ -10,24 +10,21 @@ using MegaCrit.Sts2.Core.Nodes;
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// <c>touch-suite</c> (portrait) and <c>touch-suite-landscape</c>: a fight played with touch events, not mouse events. Each gesture goes through
+/// <c>touch-suite</c>: a fight played with touch events, not mouse events. Each gesture goes through
 /// <c>Input.ParseInputEvent</c> as <c>InputEventScreenTouch</c> and <c>InputEventScreenDrag</c>, which the engine turns into
 /// mouse events the way it does for a finger on the phone (no hover before the press, the pointer jumps to the touch). Steps:
-/// the hand at the edges, a tap and a long press that open the card large, a tap on its neighbour, a drag on the large card that
-/// plays nothing, a short drag and an aim released off every target that put the card back, an unplayable Wound tapped and
-/// dragged, a drag from the visible strip of each card onto every enemy, two identical Strikes played one after the other, the
-/// same from a crowded hand (two rows in portrait), and hover tips at the edges.
+/// the hand at the edges, a tap and a long press that open the card large, a short drag that puts the card back, a drag from
+/// the visible strip of each card onto every enemy, the same from the back row of a two-row hand, and hover tips at the edges.
 /// Each step logs <c>result=</c> with what the game did, then the usual audit text, and waits for the host's screenshot.
 /// </summary>
 internal static partial class PortraitProof
 {
     private const string HandHolderType = "MegaCrit.Sts2.Core.Nodes.Cards.Holders.NHandCardHolder";
 
-    private static async Task RunTouchSuiteAsync(SceneTree tree, NGame game, bool landscape)
+    private static async Task RunTouchSuiteAsync(SceneTree tree, NGame game)
     {
         ClearNextStepFile();
-        if (landscape) await EnsureLandscapeAsync(tree, game);
-        else await EnsurePortraitAsync(tree, game);
+        await EnsurePortraitAsync(tree, game);
         object player = await StartProofRunAsync(tree, game, characterIndex: 0, fivePotions: false, thirtyRelics: false, pageTwo: false, addThreePotions: true, closeRelicHover: true);
         await WaitFramesAsync(tree, 90);
         Call(StaticProp(GameType(ScreensNs + "Map.NMapScreen"), "Instance")!, "Close", false);
@@ -39,78 +36,31 @@ internal static partial class PortraitProof
         await SetPlayerEnergyAsync(Sts2, player, 9m);
         await WaitFramesAsync(tree, 60);
         var results = new List<string>();
-        Vector2 backdrop = Spot(tree, new Vector2(540f, 420f), new Vector2(0.88f, 0.22f));
-        Vector2 offTarget = Spot(tree, new Vector2(540f, 520f), new Vector2(0.5f, 0.3f));
-        Vector2 playZone = Spot(tree, new Vector2(540f, 1000f), new Vector2(0.5f, 0.4f));
-        Vector2 aboveCards = Spot(tree, new Vector2(540f, 300f), new Vector2(0.5f, 0.2f));
-        string State() => $"energy={EnergyOf(player)} hand={HandHolders(tree).Count} cardplay={InCardPlay(tree)} inspects={PhoneTouchCards.InspectsOpened}";
 
         await TouchStepAsync(tree, "touch-hand", "five cards", results);
-        LogHandGeometry(tree, "five");
+        await LogHandGeometry(tree, "five");
 
-        // A tap on the leftmost card's visible strip raises it upright in place in the hand without opening the full inspect screen;
-        // a tap outside lowers it without spending energy or playing the card.
+        // A tap on the leftmost card's visible strip opens it large; a tap on the dimmed backdrop closes it.
         Control first = HandHolders(tree)[0];
-        int energyStart = EnergyOf(player), handStart = HandHolders(tree).Count;
         await TapAsync(tree, PointOnCard(first, 0.12f, 0.4f));
         await WaitFramesAsync(tree, 30);
-        bool tapRaised = PhoneTouchCards.RaisedHolder == first;
-        bool fullBlocked = FullInspectOpen(game);
-        await TouchStepAsync(tree, "touch-tap", $"raised={(tapRaised ? "open" : "closed")} full={(fullBlocked ? "open" : "closed")} {State()}", results);
-        if (!tapRaised || fullBlocked || EnergyOf(player) != energyStart || HandHolders(tree).Count != handStart)
-            throw new InvalidOperationException($"Expected in-hand card raise on Strike tap with no full inspect; raised={tapRaised} full={fullBlocked} {State()}.");
-        await TapAsync(tree, backdrop);
-        await WaitFramesAsync(tree, 30);
-        if (PhoneTouchCards.RaisedHolder != null || EnergyOf(player) != energyStart || HandHolders(tree).Count != handStart)
-            throw new InvalidOperationException($"Backdrop tap did not safely lower Strike; raised={PhoneTouchCards.RaisedHolder != null} {State()}.");
-        results.Add($"tap-close raised={(PhoneTouchCards.RaisedHolder != null ? "open" : "closed")}");
+        bool tapOpened = InspectOpen(game);
+        await TouchStepAsync(tree, "touch-tap", $"inspect={(tapOpened ? "open" : "closed")} cardplay={InCardPlay(tree)} hand={HandHolders(tree).Count}", results);
+        await TapAsync(tree, new Vector2(540f, 420f));
+        await WaitFramesAsync(tree, 40);
+        results.Add($"tap-close inspect={(InspectOpen(game) ? "open" : "closed")}");
 
-        // Tapping directly on End Turn while a hand card is raised lowers the card and consumes the tap without ending the turn.
-        Control? endTurn = Descendants(tree.Root).OfType<Control>().FirstOrDefault(c => c.GetType().Name == "NEndTurnButton" && c.IsVisibleInTree());
-        if (endTurn != null)
-        {
-            await TapAsync(tree, PointOnCard(HandHolders(tree)[0], 0.12f, 0.4f));
-            await WaitFramesAsync(tree, 25);
-            if (PhoneTouchCards.RaisedHolder != HandHolders(tree)[0])
-                throw new InvalidOperationException($"Expected Strike to raise before outside-button dismiss test; {State()}.");
-            await TapAsync(tree, CentreOf(endTurn));
-            await WaitFramesAsync(tree, 35);
-            bool endTurnStillEnabled = Prop(endTurn, "IsEnabled") is true;
-            bool consumed = PhoneTouchCards.RaisedHolder == null && endTurnStillEnabled &&
-                EnergyOf(player) == energyStart && HandHolders(tree).Count == handStart;
-            await TouchStepAsync(tree, "touch-outside-consume", $"consumed={consumed} endTurnEnabled={endTurnStillEnabled} raised={(PhoneTouchCards.RaisedHolder != null ? "open" : "closed")} {State()}", results);
-            if (!consumed)
-                throw new InvalidOperationException($"Outside tap over End Turn passed through or failed to lower card; endTurnEnabled={endTurnStillEnabled} raised={PhoneTouchCards.RaisedHolder != null} {State()}.");
-        }
-
-        // Tapping one card then its neighbour (Bash) moves the in-hand raise to it with the game's keyword tips, and tapping
-        // the raised card again lowers it without spending anything.
-        await TapAsync(tree, PointOnCard(HandHolders(tree)[0], 0.12f, 0.4f));
-        await WaitFramesAsync(tree, 20);
-        Control neighbour = HandHolders(tree)[1];
-        string neighbourId = CardId(neighbour);
-        await TapAsync(tree, PointOnCard(neighbour, 0.12f, 0.4f));
-        await WaitFramesAsync(tree, 30);
-        bool neighbourRaised = PhoneTouchCards.RaisedHolder == neighbour;
-        await TouchStepAsync(tree, "touch-tap-neighbour", $"card={neighbourId} raised={(neighbourRaised ? "open" : "closed")} {DescribeTipSets(game)} {State()}", results);
-        if (!neighbourRaised || FullInspectOpen(game) || EnergyOf(player) != energyStart || HandHolders(tree).Count != handStart)
-            throw new InvalidOperationException($"Expected tap switch to neighbour {neighbourId}; raised={neighbourRaised} full={FullInspectOpen(game)} {State()}.");
-        await TapAsync(tree, PointOnCard(neighbour, 0.12f, 0.4f));
-        await WaitFramesAsync(tree, 30);
-        if (PhoneTouchCards.RaisedHolder != null || EnergyOf(player) != energyStart || HandHolders(tree).Count != handStart)
-            throw new InvalidOperationException($"Second tap on raised {neighbourId} did not lower it; raised={PhoneTouchCards.RaisedHolder != null} {State()}.");
-
-        // A long press on the middle card: still down after 0.8 s, opens the game's full inspect screen and returns the card.
+        // A long press on the middle card: still down after 0.8 s, the card is shown large and put back in the hand.
         Control middle = HandHolders(tree)[2];
         Vector2 pressAt = PointOnCard(middle, 0.15f, 0.35f);
         SendTouch(tree, pressAt, pressed: true);
         await WaitMsecAsync(tree, 800);
-        bool longOpened = FullInspectOpen(game);
+        bool longOpened = InspectOpen(game);
         string whileDown = $"inspect={(longOpened ? "open" : "closed")} cardplay={InCardPlay(tree)}";
         SendTouch(tree, pressAt, pressed: false);
         await WaitFramesAsync(tree, 20);
-        await TouchStepAsync(tree, "touch-long-press", $"{whileDown} after-release={(FullInspectOpen(game) ? "open" : "closed")} hand={HandHolders(tree).Count} {DescribeTipSets(game)}", results);
-        await TapAsync(tree, backdrop);
+        await TouchStepAsync(tree, "touch-long-press", $"{whileDown} after-release={(InspectOpen(game) ? "open" : "closed")} hand={HandHolders(tree).Count} {DescribeTipSets(game)}", results);
+        await TapAsync(tree, new Vector2(540f, 420f));
         await WaitFramesAsync(tree, 40);
 
         // A short sideways drag that never reaches the play zone: the card goes back to the hand, nothing opens.
@@ -118,131 +68,32 @@ internal static partial class PortraitProof
         Vector2 start = PointOnCard(second, 0.12f, 0.4f);
         await DragAsync(tree, start, start + new Vector2(90f, -20f), steps: 6);
         await WaitFramesAsync(tree, 30);
-        await TouchStepAsync(tree, "touch-short-drag", $"cardplay={InCardPlay(tree)} inspect={(FullInspectOpen(game) ? "open" : "closed")} hand={HandHolders(tree).Count}", results);
+        await TouchStepAsync(tree, "touch-short-drag", $"cardplay={InCardPlay(tree)} inspect={(InspectOpen(game) ? "open" : "closed")} hand={HandHolders(tree).Count}", results);
 
         // A drag that is let go above the enemies but off every target: the card goes back too.
         Control third = HandHolders(tree)[0];
         start = PointOnCard(third, 0.12f, 0.4f);
-        await DragAsync(tree, start, offTarget, steps: 10);
+        await DragAsync(tree, start, new Vector2(540f, 520f), steps: 10);
         await WaitFramesAsync(tree, 30);
         await TouchStepAsync(tree, "touch-drag-off-target", $"cardplay={InCardPlay(tree)} hand={HandHolders(tree).Count}", results);
 
-        // Aiming a Strike: the finger rests on an enemy (the target preview and its intent show), then goes back down to the
-        // hand and lets go. Nothing is spent.
-        if (GetLivingEnemyNodes(tree) is { Count: > 0 } aimEnemies)
-        {
-            string beforeAim = State();
-            int hpBeforeAim = CreatureHp(aimEnemies[0]);
-            Control strike = HandHolders(tree)[0];
-            Vector2 slot = strike.GetGlobalTransformWithCanvas().Origin;
-            Vector2 from = PointOnCard(strike, 0.12f, 0.4f);
-            Vector2 over = EnemyCentre(aimEnemies[0]);
-            SendTouch(tree, from, pressed: true);
-            await WaitFramesAsync(tree, 3);
-            Vector2 inHand = from + new Vector2(0f, landscape ? -36f : -60f);
-            for (int s = 1; s <= 4; s++)
-            {
-                SendTouchDrag(tree, from.Lerp(inHand, s / 4f), from.Lerp(inHand, (s - 1) / 4f));
-                await WaitFramesAsync(tree, 2);
-            }
-            await WaitFramesAsync(tree, 30);
-            string lift = await DrawnLiftAsync(tree, landscape ? inHand : slot, followsFinger: landscape);
-            await TouchStepAsync(tree, "touch-lift-attack", $"targeting={IsTargeting()} {lift}", results);
-            for (int s = 1; s <= 14; s++)
-            {
-                SendTouchDrag(tree, inHand.Lerp(over, s / 14f), inHand.Lerp(over, (s - 1) / 14f));
-                await WaitFramesAsync(tree, 2);
-            }
-            await WaitFramesAsync(tree, 20);
-            string aim = await DrawnLiftAsync(tree, landscape ? over : slot, followsFinger: false);
-            await TouchStepAsync(tree, "touch-aiming", $"card={CardId(strike)} targeting={IsTargeting()} {aim} {State()}", results);
-            for (int s = 1; s <= 10; s++)
-            {
-                SendTouchDrag(tree, over.Lerp(from, s / 10f), over.Lerp(from, (s - 1) / 10f));
-                await WaitFramesAsync(tree, 2);
-            }
-            SendTouch(tree, from, pressed: false);
-            await WaitFramesAsync(tree, 30);
-            await TouchStepAsync(tree, "touch-aim-cancel", $"before=[{beforeAim}] after=[{State()}] hp={hpBeforeAim}->{CreatureHp(aimEnemies[0])}", results);
-        }
-
-        // An unplayable status: a tap raises it in hand without a popup, and a drag into the play zone spends nothing.
-        await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "WOUND", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
-        await SetPlayerEnergyAsync(Sts2, player, 9m);
-        await WaitFramesAsync(tree, 45);
-        Control wound = HandHolders(tree)[1];
-        string woundId = CardId(wound);
-        await TapAsync(tree, PointOnCard(wound, 0.12f, 0.4f));
-        await WaitFramesAsync(tree, 30);
-        bool woundRaised = PhoneTouchCards.RaisedHolder == wound && !FullInspectOpen(game);
-        await TouchStepAsync(tree, "touch-tap-status", $"card={woundId} raised={(woundRaised ? "open" : "closed")} {State()}", results);
-        if (!woundRaised)
-            throw new InvalidOperationException($"Expected in-hand raise on Wound tap; raised={PhoneTouchCards.RaisedHolder != null} full={FullInspectOpen(game)}.");
-        await TapAsync(tree, backdrop);
-        await WaitFramesAsync(tree, 30);
-        string beforeStatus = State();
-        await DragAsync(tree, PointOnCard(HandHolders(tree)[1], 0.12f, 0.4f), playZone, steps: 14, holdFrames: 8);
-        await WaitFramesAsync(tree, 60);
-        await TouchStepAsync(tree, "touch-drag-status", $"card={CardId(HandHolders(tree)[1])} before=[{beforeStatus}] after=[{State()}]", results);
-
-        // A skill follows the finger the whole way, and plays where it is let go.
-        if (HandHolders(tree).FindIndex(h => CardId(h) == "DEFEND_IRONCLAD") is int defendIndex and >= 0)
-        {
-            string beforeSkill = State();
-            Vector2 from = PointOnCard(HandHolders(tree)[defendIndex], 0.12f, 0.4f);
-            Vector2 low = new(from.X, Spot(tree, new Vector2(0f, 1900f), new Vector2(0f, 0.85f)).Y);
-            SendTouch(tree, from, pressed: true);
-            await WaitFramesAsync(tree, 3);
-            for (int s = 1; s <= 4; s++)
-            {
-                SendTouchDrag(tree, from.Lerp(low, s / 4f), from.Lerp(low, (s - 1) / 4f));
-                await WaitFramesAsync(tree, 2);
-            }
-            await WaitFramesAsync(tree, 30);
-            await TouchStepAsync(tree, "touch-lift-skill", $"at=hand {await DrawnLiftAsync(tree, low)}", results);
-            for (int s = 1; s <= 10; s++)
-            {
-                SendTouchDrag(tree, low.Lerp(playZone, s / 10f), low.Lerp(playZone, (s - 1) / 10f));
-                await WaitFramesAsync(tree, 2);
-            }
-            await WaitFramesAsync(tree, 30);
-            string high = await DrawnLiftAsync(tree, playZone);
-            SendTouch(tree, playZone, pressed: false);
-            await WaitFramesAsync(tree, 60);
-            await TouchStepAsync(tree, "touch-lift-skill-play", $"at=play-zone {high} before=[{beforeSkill}] after=[{State()}]", results);
-        }
-
         // A Strike dragged from its visible strip onto each living enemy plays on that enemy.
-        int enemyCount = GetLivingEnemyNodes(tree).Count;
+        int enemyCount = GetLivingEnemyNodes(tree, Sts2).Count;
         for (int e = 0; e < enemyCount; e++)
         {
             await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
             await SetPlayerEnergyAsync(Sts2, player, 9m);
             await WaitFramesAsync(tree, 45);
             int cardIdx = e == 0 ? 1 : 3;
-            int energyBefore = EnergyOf(player);
             (string outcome, string motion) = await MeasureCardPlayMotionAsync(tree, cardIdx, () => DragStrikeOntoEnemyAsync(tree, e, cardIndex: cardIdx));
-            await TouchStepAsync(tree, $"touch-drag-enemy-{e}", $"{outcome} energy={energyBefore}->{EnergyOf(player)} motion[{motion}]", results);
-        }
-
-        // Identical copies: each drag plays the Strike it started on, once, and the next copy plays with one more drag.
-        await TrimHandToAsync(Sts2, player, ["DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "STRIKE_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]);
-        await SetPlayerEnergyAsync(Sts2, player, 9m);
-        await WaitFramesAsync(tree, 45);
-        for (int copy = 1; copy <= 2; copy++)
-        {
-            int energyBefore = EnergyOf(player);
-            string outcome = await DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 2);
-            int strikesLeft = HandHolders(tree).Count(h => CardId(h) == "STRIKE_IRONCLAD");
-            await TouchStepAsync(tree, $"touch-drag-copy-{copy}", $"{outcome} energy={energyBefore}->{EnergyOf(player)} strikes-left={strikesLeft}", results);
-            await WaitFramesAsync(tree, 30);
+            await TouchStepAsync(tree, $"touch-drag-enemy-{e}", $"{outcome} motion[{motion}]", results);
         }
 
         // Five-card non-targeted card play: remaining cards must glide without desktop-target jolts or reversals.
         await TrimHandToAsync(Sts2, player, ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
         await SetPlayerEnergyAsync(Sts2, player, 9m);
         await WaitFramesAsync(tree, 45);
-        (string defendFive, string defendFiveMotion) = await MeasureCardPlayMotionAsync(tree, 1, () => DragNonTargetedCardAsync(tree, playZone, cardIndex: 1, fy: 0.4f));
+        (string defendFive, string defendFiveMotion) = await MeasureCardPlayMotionAsync(tree, 1, () => DragNonTargetedCardAsync(tree, cardIndex: 1, fy: 0.4f));
         await TouchStepAsync(tree, "touch-drag-defend-five", $"{defendFive} motion[{defendFiveMotion}]", results);
 
         // Eight cards in two rows: a back-row Strike and a back-row Defend dragged from their top strip.
@@ -251,7 +102,7 @@ internal static partial class PortraitProof
         await SetPlayerEnergyAsync(Sts2, player, 9m);
         await WaitFramesAsync(tree, 60);
         await TouchStepAsync(tree, "touch-hand-two-rows", "eight cards", results);
-        LogHandGeometry(tree, "eight");
+        await LogHandGeometry(tree, "eight");
         (string backRow, string backRowMotion) = await MeasureCardPlayMotionAsync(tree, 0, () => DragStrikeOntoEnemyAsync(tree, 0, cardIndex: 0, fy: 0.12f));
         await TouchStepAsync(tree, "touch-drag-back-row", $"{backRow} motion[{backRowMotion}]", results);
 
@@ -259,22 +110,18 @@ internal static partial class PortraitProof
             "DEFEND_IRONCLAD", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]);
         await SetPlayerEnergyAsync(Sts2, player, 9m);
         await WaitFramesAsync(tree, 60);
-        (string defendEight, string defendEightMotion) = await MeasureCardPlayMotionAsync(tree, 0, () => DragNonTargetedCardAsync(tree, playZone, cardIndex: 0, fy: 0.12f));
+        (string defendEight, string defendEightMotion) = await MeasureCardPlayMotionAsync(tree, 0, () => DragNonTargetedCardAsync(tree, cardIndex: 0, fy: 0.12f));
         await TouchStepAsync(tree, "touch-drag-defend-eight", $"{defendEight} motion[{defendEightMotion}]", results);
 
         // Hover tips at the edges: the leftmost hand card held, then Bash in the middle of a card choice (its Vulnerable tip is wide; a Defend has no tips, and the left slot sits under the screen's peek button in portrait).
-        List<Control> heldHand = HandHolders(tree);
-        Control left = heldHand[0];
-        var restingAt = heldHand.Skip(1).ToDictionary(h => h.GetInstanceId(), h => h.GetGlobalTransformWithCanvas().Origin);
+        Control left = HandHolders(tree)[0];
         Vector2 hold = PointOnCard(left, 0.12f, 0.3f);
         SendTouch(tree, hold, pressed: true);
         await WaitFramesAsync(tree, 12);
-        float othersMoved = HandHolders(tree).Where(h => restingAt.ContainsKey(h.GetInstanceId()))
-            .Select(h => h.GetGlobalTransformWithCanvas().Origin.DistanceTo(restingAt[h.GetInstanceId()])).DefaultIfEmpty(0f).Max();
-        await TouchStepAsync(tree, "touch-held-card", $"cardplay={InCardPlay(tree)} others-moved={othersMoved:F1}", results);
+        await TouchStepAsync(tree, "touch-held-card", $"cardplay={InCardPlay(tree)}", results);
         SendTouch(tree, hold, pressed: false);
         await WaitFramesAsync(tree, 30);
-        if (FullInspectOpen(game)) { await TapAsync(tree, backdrop); await WaitFramesAsync(tree, 40); }
+        if (InspectOpen(game)) { await TapAsync(tree, new Vector2(540f, 420f)); await WaitFramesAsync(tree, 40); }
 
         IList deck = DeckCards(player);
         object overlays = StaticProp(GameType(ScreensNs + "Overlays.NOverlayStack"), "Instance")!;
@@ -315,13 +162,13 @@ internal static partial class PortraitProof
         {
             for (int i = 1; i <= 8; i++)
             {
-                SendTouchDrag(tree, press.Lerp(aboveCards, i / 8f), press.Lerp(aboveCards, (i - 1) / 8f));
+                SendTouchDrag(tree, press.Lerp(new Vector2(540f, 300f), i / 8f), press.Lerp(new Vector2(540f, 300f), (i - 1) / 8f));
                 await WaitFramesAsync(tree, 2);
             }
-            SendTouch(tree, aboveCards, pressed: false);
+            SendTouch(tree, new Vector2(540f, 300f), pressed: false);
             await WaitFramesAsync(tree, 10);
         }
-        SendMouseMotion(tree.Root.GetFinalTransform() * aboveCards, Vector2.Zero, leftMask: false);
+        SendMouseMotion(tree.Root.GetFinalTransform() * new Vector2(540f, 300f), Vector2.Zero, leftMask: false);
         Call(overlays, "Clear");
         await WaitFramesAsync(tree, 20);
 
@@ -340,10 +187,11 @@ internal static partial class PortraitProof
 
     private static async Task<string> DragStrikeOntoEnemyAsync(SceneTree tree, int enemyIndex, int cardIndex, float fy = 0.4f)
     {
-        List<Control> enemies = GetLivingEnemyNodes(tree);
+        List<Control> enemies = GetLivingEnemyNodes(tree, Sts2);
         if (enemyIndex >= enemies.Count) return "no such enemy";
         Control enemy = enemies[enemyIndex];
-        Vector2 target = EnemyCentre(enemy);
+        Control hitbox = (Control)enemy.GetType().GetProperty("Hitbox")!.GetValue(enemy)!;
+        Vector2 target = hitbox.GetGlobalTransformWithCanvas() * (hitbox.Size * 0.5f);
         int hpBefore = CreatureHp(enemy);
         List<Control> holders = HandHolders(tree);
         int handBefore = holders.Count;
@@ -358,7 +206,7 @@ internal static partial class PortraitProof
         return $"card={card} from=({start.X:F0},{start.Y:F0}) to=({target.X:F0},{target.Y:F0}) played={played} hp={hpBefore}->{hpAfter} hand={handBefore}->{handAfter} cardplay={InCardPlay(tree)}";
     }
 
-    private static async Task<string> DragNonTargetedCardAsync(SceneTree tree, Vector2 target, int cardIndex, float fy = 0.4f)
+    private static async Task<string> DragNonTargetedCardAsync(SceneTree tree, int cardIndex, float fy = 0.4f)
     {
         List<Control> holders = HandHolders(tree);
         if (holders.Count == 0) return "no hand";
@@ -366,6 +214,7 @@ internal static partial class PortraitProof
         Control holder = holders[Math.Clamp(cardIndex, 0, holders.Count - 1)];
         string card = CardId(holder);
         Vector2 start = PointOnCard(holder, 0.12f, fy);
+        Vector2 target = new(540f, 1000f);
         await DragAsync(tree, start, target, steps: 14, holdFrames: 8);
         await WaitFramesAsync(tree, 70);
         int handAfter = HandHolders(tree).Count;
@@ -382,8 +231,6 @@ internal static partial class PortraitProof
         int playedCardIndex,
         Func<Task<string>> playAction)
     {
-        // In landscape the game's targets are the layout, so only portrait counts frames with a desktop target.
-        bool portrait = STS2Mobile.Platform.SafeAreaCanvas.IsPortrait;
         List<Control> initial = HandHolders(tree);
         ulong playedId = initial.Count > 0 ? initial[Math.Clamp(playedCardIndex, 0, initial.Count - 1)].GetInstanceId() : 0UL;
         var prevCanvas = new Dictionary<ulong, Vector2>();
@@ -401,7 +248,7 @@ internal static partial class PortraitProof
                 ulong id = h.GetInstanceId();
                 if (id == playedId) continue;
                 Vector2 canvas = h.GetGlobalTransformWithCanvas().Origin;
-                if (portrait && Field(h, "_targetPosition") is Vector2 target && target.Y > -200f)
+                if (Field(h, "_targetPosition") is Vector2 target && target.Y > -200f)
                     sawDesktop = true;
                 if (prevCanvas.TryGetValue(id, out Vector2 pc))
                 {
@@ -436,14 +283,19 @@ internal static partial class PortraitProof
             RenderingServer.FramePreDraw -= OnPreDraw;
         }
 
-        string motion = $"deskFrames={(portrait ? deskFrames.ToString() : "n/a")} revX={revX} revY={revY} maxDownY={maxDownY:F1} maxJump={maxJump:F1} maxRot={maxRotJump:F1}";
+        string motion = $"deskFrames={deskFrames} revX={revX} revY={revY} maxDownY={maxDownY:F1} maxJump={maxJump:F1} maxRot={maxRotJump:F1}";
         return (outcome, motion);
     }
 
-    /// <summary>Where each card's hitbox and drawn card are, and the point a drag starts from on each.</summary>
-    private static void LogHandGeometry(SceneTree tree, string label)
+    /// <summary>Where each card's hitbox and drawn card are, and which control the GUI picks at each test point.</summary>
+    private static async Task LogHandGeometry(SceneTree tree, string label)
     {
         List<Control> holders = HandHolders(tree);
+        if (holders.Count > 0)
+        {
+            for (Node? n = holders[0].GetParent(); n is Control a; n = n.GetParent())
+                GD.Print($"Touch ancestor {label} {a.GetType().Name}:{a.Name} rect={CanvasRect(a)} size={a.Size} clip={a.ClipContents} filter={a.MouseFilter} z={a.ZIndex} top={a.TopLevel}");
+        }
         for (int i = 0; i < holders.Count; i++)
         {
             Control h = holders[i];
@@ -452,7 +304,8 @@ internal static partial class PortraitProof
             string hitText = hit == null ? "none" : $"pos={hit.Position} size={hit.Size} filter={hit.MouseFilter} enabled={hit.GetType().GetProperty("IsEnabled")?.GetValue(hit)} rect={CanvasRect(hit)}";
             string cardText = card == null ? "none" : $"pos={card.Position} size={card.Size} pivot={card.PivotOffset} rect={CanvasRect(card)}";
             Vector2 probe = PointOnCard(h, 0.12f, 0.4f);
-            GD.Print($"Touch geometry {label} {i} {CardId(h)} holder={h.Position} rot={h.RotationDegrees:F1} scale={h.Scale.X:F2} z={h.ZIndex} hitbox[{hitText}] card[{cardText}] probe=({probe.X:F0},{probe.Y:F0})");
+            Control? over = null;
+            GD.Print($"Touch geometry {label} {i} {CardId(h)} holder={h.Position} rot={h.RotationDegrees:F1} scale={h.Scale.X:F2} z={h.ZIndex} hitbox[{hitText}] card[{cardText}] probe=({probe.X:F0},{probe.Y:F0}) over={over?.GetParent()?.Name}/{over?.Name}");
         }
     }
 
@@ -510,46 +363,6 @@ internal static partial class PortraitProof
         return id?.GetType().GetProperty("Entry")?.GetValue(id) as string ?? "?";
     }
 
-    private static async Task<string> DrawnLiftAsync(SceneTree tree, Vector2 origin, bool followsFinger = true)
-    {
-        Vector2? center = null;
-        void OnPreDraw() => center = HeldHolder(tree)?.GetGlobalTransformWithCanvas().Origin;
-
-        RenderingServer.FramePreDraw += OnPreDraw;
-        try { await WaitFramesAsync(tree, 2); }
-        finally { RenderingServer.FramePreDraw -= OnPreDraw; }
-
-        if (center is not { } drawn)
-            throw new InvalidOperationException("The drawn card could not be measured during the drag.");
-        if (followsFinger && drawn.DistanceTo(origin) > 2f)
-            throw new InvalidOperationException($"Held card at {drawn} is away from the finger at {origin}.");
-        return $"lift={origin.Y - drawn.Y:F0} dx={drawn.X - origin.X:F0}";
-    }
-
-    private static Control? HeldHolder(SceneTree tree)
-    {
-        Control? hand = Descendants(tree.Root).OfType<Control>().FirstOrDefault(c => c.GetType().Name == "NPlayerHand");
-        object? play = hand?.GetType().GetField("_currentCardPlay", AnyInstance)?.GetValue(hand);
-        return play is GodotObject g && GodotObject.IsInstanceValid(g) && play.GetType().GetProperty("Holder")?.GetValue(play) is Control holder ? holder : null;
-    }
-
-    private static Vector2 EnemyCentre(Control enemy)
-    {
-        Control hitbox = (Control)enemy.GetType().GetProperty("Hitbox")!.GetValue(enemy)!;
-        return hitbox.GetGlobalTransformWithCanvas() * (hitbox.Size * 0.5f);
-    }
-
-    /// <summary>A canvas point: as given on the portrait canvas, or as a fraction of the landscape canvas.</summary>
-    private static Vector2 Spot(SceneTree tree, Vector2 portrait, Vector2 landscapeFraction) =>
-        STS2Mobile.Platform.SafeAreaCanvas.IsPortrait ? portrait : tree.Root.GetVisibleRect().Size * landscapeFraction;
-
-    private static int EnergyOf(object player) =>
-        Prop(player, "PlayerCombatState") is { } state ? Convert.ToInt32(Prop(state, "Energy") ?? -1) : -1;
-
-    private static bool IsTargeting() =>
-        StaticProp(GameType("MegaCrit.Sts2.Core.Nodes.Combat.NTargetManager"), "Instance") is { } manager
-        && Prop(manager, "IsInSelection") is true;
-
     private static int CreatureHp(Control creature)
     {
         object? entity = creature.GetType().GetProperty("Entity")?.GetValue(creature);
@@ -557,8 +370,8 @@ internal static partial class PortraitProof
     }
 
     // Before its first use in a launch the screen reads as visible though nothing is shown, so this is only meaningful after an
-    // inspect was opened once (the proofs also count PhoneTouchCards.InspectsOpened).
-    private static bool FullInspectOpen(NGame game) => Prop(game, "InspectCardScreen") is CanvasItem screen && screen.Visible;
+    // inspect was opened once (the landscape proof counts PhoneTouchCards.InspectsOpened instead).
+    private static bool InspectOpen(NGame game) => Call(game, "GetInspectCardScreen") is CanvasItem screen && screen.Visible;
 
     private static bool InCardPlay(SceneTree tree)
     {
@@ -588,8 +401,31 @@ internal static partial class PortraitProof
 
     private static async Task DragAsync(SceneTree tree, Vector2 from, Vector2 to, int steps, int holdFrames = 2)
     {
+        // Which hand card's hitbox gets the press (several cards can share an id, so log the index).
+        var hooks = new List<(Control Hitbox, Callable Hook)>();
+        List<Control> before = HandHolders(tree);
+        Control? handNode = Descendants(tree.Root).OfType<Control>().FirstOrDefault(c => c.GetType().Name == "NPlayerHand");
+        object? focused = handNode?.GetType().GetProperty("FocusedHolder", AnyInstance)?.GetValue(handNode);
+        for (int i = 0; i < before.Count; i++)
+        {
+            int index = i;
+            string id = CardId(before[i]);
+            if ((before[i].GetNodeOrNull<Control>("%Hitbox") ?? before[i].GetNodeOrNull<Control>("Hitbox")) is not { } hb) continue;
+            Callable hook = Callable.From<InputEvent>(ev => GD.Print($"Touch hitbox press: card {index} {id} at {(ev as InputEventMouse)?.Position} pressed={ev.IsPressed()}"));
+            hb.Connect("MousePressed", hook);
+            hooks.Add((hb, hook));
+        }
+        int focusedIndex = focused is Control fc ? before.IndexOf(fc) : -1;
+        GD.Print($"Touch drag from ({from.X:F0},{from.Y:F0}): focused before={focusedIndex} pointer before={tree.Root.GetMousePosition()}");
         SendTouch(tree, from, pressed: true);
         await WaitFramesAsync(tree, 3);
+        foreach ((Control hb, Callable hook) in hooks)
+            if (GodotObject.IsInstanceValid(hb) && hb.IsConnected("MousePressed", hook)) hb.Disconnect("MousePressed", hook);
+        Control? hovered = tree.Root.GuiGetHoveredControl();
+        Control? hand = Descendants(tree.Root).OfType<Control>().FirstOrDefault(c => c.GetType().Name == "NPlayerHand");
+        object? play = hand?.GetType().GetField("_currentCardPlay", AnyInstance)?.GetValue(hand);
+        string held = play != null && GodotObject.IsInstanceValid(play as GodotObject) && play.GetType().GetProperty("Holder")?.GetValue(play) is Control ph ? CardId(ph) + "@" + ph.GetIndex() : "none";
+        GD.Print($"Touch press at ({from.X:F0},{from.Y:F0}): hovered={hovered?.GetParent()?.Name}/{hovered?.Name} cardplay={InCardPlay(tree)} held={held}");
         Vector2 prev = from;
         for (int s = 1; s <= steps; s++)
         {

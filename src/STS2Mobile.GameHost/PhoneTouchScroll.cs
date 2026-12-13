@@ -11,11 +11,11 @@ namespace STS2Mobile.GameHost;
 /// A scroll that starts on a card should scroll. The game's scroll views (the card grids of the
 /// deck, the piles and the select, upgrade and transform screens, <c>NCardGrid</c>; and the lists, <c>NScrollableContainer</c>)
 /// scroll a mouse drag only when the press lands on their own background: a press on a card goes to the card, so on a phone,
-/// where the cards fill the screen, most drags would do nothing. In portrait and in landscape card selection grids, a touch that moves mostly up or down by more
+/// where the cards fill the screen, most drags did nothing. Here, in portrait only, a touch that moves mostly up or down by more
 /// than <see cref="StartDistance"/> scrolls the view under it wherever it started: the press on the card or button under the
 /// finger is let go (it will not pick, select or press when the finger lifts), and the view follows the finger as it does for a
 /// drag on its background, springing back past its ends as the game's own drag does. A drag on the background is left to the
-/// game. A long press on a selection or reward card opens the game's detail view.
+/// game. In landscape nothing changes.
 /// </summary>
 internal sealed class PhoneTouchScroll
 {
@@ -34,11 +34,8 @@ internal sealed class PhoneTouchScroll
     /// <summary>How many presses a scroll let go since launch (for the proof runs).</summary>
     public static int PressesReleased { get; private set; }
 
-    internal static bool UsingTouch { get; private set; }
-
     private readonly HashSet<ulong> _views = new();
     private readonly Type? _gridType, _listType, _holderType, _clickableType;
-    private readonly Type? _selectionType;
     private readonly FieldInfo? _gridTarget, _gridDragging, _listTarget, _listDragging, _holderPress, _clickablePressed, _listContent;
     private readonly PropertyInfo? _gridCanScroll, _listScrollbar;
     private readonly bool _failed;
@@ -48,9 +45,6 @@ internal sealed class PhoneTouchScroll
     private bool _scrolling;
     private ulong _view;
     private Vector2 _start;
-    private bool _mayInspect;
-    private ulong _pressedAt;
-    private ulong _pressedReward;
 
     public PhoneTouchScroll()
     {
@@ -58,7 +52,6 @@ internal sealed class PhoneTouchScroll
         {
             Assembly game = typeof(NGame).Assembly;
             _gridType = game.GetType(GridTypeName);
-            _selectionType = game.GetType("MegaCrit.Sts2.Core.Nodes.Screens.CardSelection.NCardGridSelectionScreen");
             _listType = game.GetType(ListTypeName);
             _holderType = game.GetType(HolderTypeName);
             _clickableType = game.GetType(ClickableTypeName);
@@ -90,7 +83,6 @@ internal sealed class PhoneTouchScroll
         if (_failed) return;
         _tree = tree;
         tree.NodeAdded += OnNodeAdded;
-        tree.ProcessFrame += InspectHeldCard;
         tree.Root.WindowInput += OnWindowInput;
     }
 
@@ -99,11 +91,9 @@ internal sealed class PhoneTouchScroll
         if (_tree != null && GodotObject.IsInstanceValid(_tree.Root))
         {
             _tree.NodeAdded -= OnNodeAdded;
-            _tree.ProcessFrame -= InspectHeldCard;
             _tree.Root.WindowInput -= OnWindowInput;
         }
         _tree = null;
-        UsingTouch = false;
     }
 
     private void OnNodeAdded(Node node)
@@ -116,17 +106,13 @@ internal sealed class PhoneTouchScroll
     private void OnWindowInput(InputEvent input)
     {
         if (_tree == null || !GodotObject.IsInstanceValid(_tree.Root)) return;
+        if (!SafeAreaCanvas.IsPortrait)
+        {
+            End();
+            return;
+        }
         try
         {
-            if (input is InputEventScreenTouch or InputEventScreenDrag)
-                UsingTouch = true;
-            else if ((input.Device != InputEvent.DeviceIdEmulation && (input is InputEventMouseButton ||
-                input is InputEventMouseMotion motion && motion.Relative != Vector2.Zero)) ||
-                input is InputEventKey { Pressed: true } or InputEventJoypadButton { Pressed: true } ||
-                (input is InputEventJoypadMotion stick && Math.Abs(stick.AxisValue) > 0.5f))
-                UsingTouch = false;
-            if (input is InputEventMouseButton { ButtonIndex: MouseButton.Left } && input.Device == InputEvent.DeviceIdEmulation)
-                _pressedReward = 0;
             Transform2D toCanvas = _tree.Root.GetFinalTransform().AffineInverse();
             if (input is InputEventScreenTouch touch && touch.Index == 0)
             {
@@ -136,19 +122,14 @@ internal sealed class PhoneTouchScroll
                     _down = true;
                     _start = toCanvas * touch.Position;
                     _view = ViewAt(_start);
-                    _mayInspect = true;
-                    _pressedAt = Time.GetTicksMsec();
                 }
                 else
                 {
                     End();
                 }
             }
-            else if (input is InputEventScreenDrag drag && drag.Index == 0 && _down)
+            else if (input is InputEventScreenDrag drag && drag.Index == 0 && _down && _view != 0)
             {
-                Vector2 moved = toCanvas * drag.Position - _start;
-                if (moved.Length() >= TouchCardMath.TapSlop) _mayInspect = false;
-                if (_view == 0) return;
                 if (GodotObject.InstanceFromId(_view) is not Control view || !GodotObject.IsInstanceValid(view) || !view.IsVisibleInTree())
                 {
                     _view = 0;
@@ -159,16 +140,16 @@ internal sealed class PhoneTouchScroll
                     Scroll(view, toCanvas.BasisXform(drag.Relative).Y);
                     return;
                 }
+                Vector2 moved = toCanvas * drag.Position - _start;
                 if (MathF.Abs(moved.Y) < StartDistance || MathF.Abs(moved.Y) < MathF.Abs(moved.X) * 1.2f)
                     return;
-                if (!CanScroll(view) || Dragging(view) || !Covers(view))
+                if (Dragging(view) || !Covers(view))
                 {
                     // A drag on the view's background is the game's own; a view under another screen is not scrolled.
                     _view = 0;
                     return;
                 }
                 _scrolling = true;
-                _mayInspect = false;
                 ScrollsStarted++;
                 ReleasePresses(view);
                 SetDragging(view, true);
@@ -188,7 +169,6 @@ internal sealed class PhoneTouchScroll
         if (_scrolling && GodotObject.InstanceFromId(_view) is Control view && GodotObject.IsInstanceValid(view))
             SetDragging(view, false);
         _down = false;
-        _mayInspect = false;
         _scrolling = false;
         _view = 0;
     }
@@ -206,8 +186,7 @@ internal sealed class PhoneTouchScroll
                 dead.Add(id);
                 continue;
             }
-            if (!view.IsInsideTree() || !view.IsVisibleInTree()) continue;
-            if (!IsSelectionGrid(view) && !CanScroll(view)) continue;
+            if (!view.IsInsideTree() || !view.IsVisibleInTree() || !CanScroll(view)) continue;
             Vector2 local = view.GetGlobalTransformWithCanvas().AffineInverse() * point;
             if (!new Rect2(Vector2.Zero, view.Size).HasPoint(local)) continue;
             float area = view.Size.X * view.Size.Y;
@@ -222,43 +201,6 @@ internal sealed class PhoneTouchScroll
     }
 
     private bool IsGrid(Control view) => _gridType != null && _gridType.IsInstanceOfType(view);
-
-    private bool IsSelectionGrid(Control view)
-    {
-        if (!IsGrid(view)) return false;
-        for (Node? parent = view.GetParent(); parent != null; parent = parent.GetParent())
-            if (_selectionType?.IsInstanceOfType(parent) == true) return true;
-        return false;
-    }
-
-    // Touch selection suppresses the reward holder's own release, clearing its press before the hold timer expires.
-    public void OnRewardPressed(ulong holder) => _pressedReward = holder;
-
-    private void InspectHeldCard()
-    {
-        if (!_mayInspect || Time.GetTicksMsec() - _pressedAt < TouchCardMath.LongPressSeconds * 1000) return;
-        _mayInspect = false;
-        for (Node? node = _tree!.Root.GuiGetHoveredControl(); node != null; node = node.GetParent())
-        {
-            if (_holderType?.IsInstanceOfType(node) != true) continue;
-            if (node.GetInstanceId() != _pressedReward &&
-                _holderPress!.GetValue(node) is not InputEventMouseButton { ButtonIndex: MouseButton.Left }) continue;
-            bool inSelectionGrid = _view != 0 && GodotObject.InstanceFromId(_view) is Control grid &&
-                grid.IsAncestorOf(node) && IsSelectionGrid(grid);
-            if (!inSelectionGrid)
-            {
-                Node? screen = node.GetParent();
-                while (screen != null &&
-                       screen.GetType().Name != "NCardRewardSelectionScreen" &&
-                       screen.GetType().Name != "NChooseACardSelectionScreen")
-                    screen = screen.GetParent();
-                if (screen == null) return;
-            }
-            _holderPress!.SetValue(node, null);
-            node.EmitSignal("AltPressed", node);
-            return;
-        }
-    }
 
     private bool CanScroll(Control view)
     {

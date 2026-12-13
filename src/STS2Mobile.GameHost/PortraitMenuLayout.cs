@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using STS2Mobile.Platform;
 
 namespace STS2Mobile.GameHost;
 
 /// <summary>
-/// Portrait reflows for the main menu side screens that are used on every run: the multiplayer host mode cards wrap into
+/// Portrait reflows for the main menu side screens that are used on every run: the singleplayer and multiplayer host mode cards wrap into
 /// rows of two, and character select stacks the character art over the info panel at full size. Every edit is captured first so
 /// turning Portrait Mode off restores the desktop layout live.
 /// </summary>
@@ -21,32 +22,32 @@ internal sealed class PortraitMenuLayout
 
     public static readonly HashSet<string> WatchedTypeNames = new(StringComparer.Ordinal)
     {
-        MultiplayerHostTypeName, CharacterSelectTypeName, BlitzTypeName,
+        SingleplayerTypeName, MultiplayerHostTypeName, CharacterSelectTypeName, BlitzTypeName,
     };
 
     private const string ModeFlowName = "PortraitModeFlow";
     private const float ModeCardWidth = 362f;
     private const float ModeCardHeight = 705f;
     private const float ModeGap = 24f;
-    // BackButton sits at offset_top = -354 from the bottom edge; keep the mode cards above it.
-    private const float BackButtonBand = 368f;
-    private const float ReadableFontUnits = 11f * PortraitBands.UnitsPerPoint;
+    private const float BackButtonBand = 200f;
 
     private readonly Dictionary<ulong, PortraitControlSnapshot> _snapshots = new();
-    private readonly HashSet<ulong> _multiplayerHost = new();
+    private readonly HashSet<ulong> _singleplayer = new();
     private readonly HashSet<ulong> _characterSelect = new();
-    private readonly Dictionary<ulong, int> _descriptionMaxFonts = new();
 
     public void ApplyNode(Control screen, string typeName, float capHeight, Vector2 canvas)
     {
         switch (typeName)
         {
+            case SingleplayerTypeName:
             case MultiplayerHostTypeName:
-                _multiplayerHost.Add(screen.GetInstanceId());
-                LayoutMultiplayerHost(screen, capHeight, canvas);
+                _singleplayer.Add(screen.GetInstanceId());
+                LayoutSingleplayer(screen, capHeight, canvas);
                 break;
             case CharacterSelectTypeName:
             case BlitzTypeName:
+                if (_characterSelect.Add(screen.GetInstanceId()))
+                    GD.Print($"Portrait menu: {screen.GetType().Name} children {string.Join(",", screen.GetChildren().Select(c => c.Name.ToString()))}");
                 _characterSelect.Add(screen.GetInstanceId());
                 LayoutCharacterSelect(screen, capHeight, canvas);
                 break;
@@ -56,15 +57,17 @@ internal sealed class PortraitMenuLayout
     public void OnProcessFrame(Window root, float capHeight)
     {
         Vector2 canvas = root.GetVisibleRect().Size;
-        foreach (ulong id in _multiplayerHost)
+        foreach (ulong id in _singleplayer)
             if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen) && screen.IsVisibleInTree())
                 FitModeFlow(screen, capHeight, canvas);
         foreach (ulong id in _characterSelect)
             if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen) && screen.IsVisibleInTree())
-                KeepCharacterSelect(screen, canvas);
+                KeepInfoPanel(screen);
     }
 
-    private void LayoutMultiplayerHost(Control screen, float capHeight, Vector2 canvas)
+    // ---- singleplayer modes -----------------------------------------------------------------------------------------------
+
+    private void LayoutSingleplayer(Control screen, float capHeight, Vector2 canvas)
     {
         if (screen.GetNodeOrNull<BoxContainer>("ButtonContainer") is not { } row) return;
         var flow = screen.GetNodeOrNull<HFlowContainer>(ModeFlowName);
@@ -85,7 +88,7 @@ internal sealed class PortraitMenuLayout
         FitModeFlow(screen, capHeight, canvas);
     }
 
-    private void FitModeFlow(Control screen, float capHeight, Vector2 canvas)
+    private static void FitModeFlow(Control screen, float capHeight, Vector2 canvas)
     {
         if (screen.GetNodeOrNull<HFlowContainer>(ModeFlowName) is not { Visible: true } flow) return;
         int visible = flow.GetChildren().OfType<Control>().Count(c => c.Visible);
@@ -93,8 +96,7 @@ internal sealed class PortraitMenuLayout
         float width = 2f * ModeCardWidth + ModeGap;
         float height = rows * ModeCardHeight + (rows - 1) * ModeGap;
         float band = canvas.Y - capHeight - BackButtonBand - 40f;
-        float maxScale = Math.Min((canvas.X - 64f) / width, band / height);
-        float scale = Math.Min(1.32f, maxScale);
+        float scale = Math.Min(1f, band / height);
         flow.AnchorLeft = flow.AnchorRight = 0.5f;
         flow.AnchorTop = flow.AnchorBottom = 0f;
         flow.OffsetLeft = -width / 2f;
@@ -104,26 +106,9 @@ internal sealed class PortraitMenuLayout
         flow.OffsetBottom = top + height;
         flow.PivotOffset = new Vector2(width / 2f, 0f);
         flow.Scale = new Vector2(scale, scale);
-
-        // Only the largest size is raised to 11 pt: the game fits each description to its fixed box between its smallest and
-        // largest size, so a longer one still shrinks to fit instead of running out of the card. The flow's scale is used
-        // rather than the drawn one, which a card's hover animation changes.
-        int readable = (int)MathF.Ceiling(ReadableFontUnits / scale);
-        foreach (Node node in flow.FindChildren("Description", "RichTextLabel", recursive: true, owned: false))
-        {
-            var description = (Control)node;
-            if (description.Get("MaxFontSize").VariantType != Variant.Type.Int) continue;
-            ulong id = description.GetInstanceId();
-            int gameMax = _descriptionMaxFonts.TryGetValue(id, out int kept) ? kept : description.Get("MaxFontSize").AsInt32();
-            int max = Math.Max(gameMax, readable);
-            if (description.Get("MaxFontSize").AsInt32() == max) continue;
-            _descriptionMaxFonts.TryAdd(id, gameMax);
-            description.Set("MaxFontSize", max);
-            if (description.IsInsideTree()) description.Call("AdjustFontSize");
-        }
     }
 
-    private static void RestoreMultiplayerHost(Control screen)
+    private static void RestoreSingleplayer(Control screen)
     {
         if (screen.GetNodeOrNull<BoxContainer>("ButtonContainer") is not { } row) return;
         if (screen.GetNodeOrNull<HFlowContainer>(ModeFlowName) is not { } flow) return;
@@ -134,6 +119,8 @@ internal sealed class PortraitMenuLayout
         }
         flow.Visible = false;
     }
+
+    // ---- character select -------------------------------------------------------------------------------------------------
 
     private void LayoutCharacterSelect(Control screen, float capHeight, Vector2 canvas)
     {
@@ -151,14 +138,11 @@ internal sealed class PortraitMenuLayout
             art.OffsetBottom = snap.InitialOffsetBottom + shiftY;
         }
 
-        float charTopY = LayoutCharacterButtons(screen, canvas);
-        float infoBottomFromEdge = ComputeInfoBottomFromEdge(screen, canvas, charTopY);
-
         // The info panel (526 x 434) sits under the art, above the ascension panel and the character buttons.
         if (screen.GetNodeOrNull<Control>("InfoPanel") is { } info)
         {
             Capture(info);
-            PlaceInfoPanel(screen, info, infoBottomFromEdge);
+            PlaceInfoPanel(screen, info);
         }
 
         // Blitz's title, its "under construction" tag and its info button sit along the top edge, under the notch.
@@ -173,93 +157,7 @@ internal sealed class PortraitMenuLayout
 
     private const float ArtShiftX = -240f;
 
-    private float LayoutCharacterButtons(Control screen, Vector2 canvas)
-    {
-        float safeBottom = PortraitBetweenLayout.SafeCanvasBottom(screen, canvas.Y);
-        float charBottomY = Math.Min(canvas.Y - 64f, safeBottom - 16f);
-        float charTopY = charBottomY - 154f;
-
-        if (screen.GetNodeOrNull<Control>("CharSelectButtons") is { } charButtons &&
-            charButtons.GetNodeOrNull<Control>("ButtonContainer") is { } row)
-        {
-            float rawCharW = row.GetCombinedMinimumSize().X > 1f ? row.GetCombinedMinimumSize().X : row.Size.X;
-            float charScale = rawCharW > 1f ? Math.Clamp((canvas.X - 64f) / rawCharW, 1.0f, 1.42f) : 1.38f;
-            PortraitControlSnapshot snap = Capture(charButtons);
-            bool scaleChanged = MathF.Abs(charButtons.Scale.X - charScale) > 0.01f;
-            if (scaleChanged)
-            {
-                charButtons.OffsetTop = snap.InitialOffsetTop;
-                charButtons.OffsetBottom = snap.InitialOffsetBottom;
-                charButtons.PivotOffset = new Vector2(charButtons.Size.X * 0.5f, charButtons.Size.Y);
-                charButtons.Scale = new Vector2(charScale, charScale);
-            }
-            Rect2 rowRect = row.GetGlobalRect();
-            if (rowRect.HasArea())
-            {
-                float dy = charBottomY - rowRect.End.Y;
-                if (scaleChanged || MathF.Abs(dy) > 2f)
-                {
-                    charButtons.OffsetTop += dy;
-                    charButtons.OffsetBottom += dy;
-                }
-                charTopY = rowRect.Position.Y + dy;
-            }
-            else
-            {
-                charTopY = charBottomY - (row.Size.Y > 1f ? row.Size.Y : 154f) * charScale;
-            }
-        }
-
-        if (screen.GetNodeOrNull<Control>("%AscensionPanel") is { } asc)
-        {
-            Capture(asc);
-            Rect2 ascRect = asc.GetGlobalRect();
-            if (asc.GetNodeOrNull<Control>("Background") is { } bg && bg.GetGlobalRect() is { } bgRect && bgRect.HasArea())
-                ascRect = ascRect.HasArea() ? ascRect.Merge(bgRect) : bgRect;
-            if (ascRect.HasArea())
-            {
-                float targetBottom = charTopY - 16f;
-                float dy = targetBottom - ascRect.End.Y;
-                if (MathF.Abs(dy) > 2f)
-                {
-                    asc.OffsetTop += dy;
-                    asc.OffsetBottom += dy;
-                }
-            }
-        }
-
-        float cornerBottomLimit = charTopY - 16f;
-        foreach (string path in new[] { "BackButton", "ConfirmButton" })
-        {
-            if (screen.GetNodeOrNull<Control>(path) is not { } btn || !btn.IsVisibleInTree()) continue;
-            if (btn.GetType().GetProperty("IsEnabled", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.GetValue(btn) is false)
-                continue;
-            if ((GetField(btn, "_moveTween") ?? GetField(btn, "_animTween")) is Tween tw && tw.IsValid() && tw.IsRunning()) continue;
-            Rect2 rect = btn.GetGlobalRect();
-            if (rect.HasArea() && rect.End.Y > cornerBottomLimit + 1f)
-            {
-                Capture(btn);
-                btn.GlobalPosition -= new Vector2(0f, rect.End.Y - cornerBottomLimit);
-            }
-        }
-
-        return charTopY;
-    }
-
-    private static float ComputeInfoBottomFromEdge(Control screen, Vector2 canvas, float charTopY)
-    {
-        float limitBottom = charTopY - 134f;
-        if (screen.GetNodeOrNull<Control>("%AscensionPanel") is { } asc && asc.IsVisibleInTree())
-        {
-            Rect2 ascRect = asc.GetGlobalRect();
-            if (asc.GetNodeOrNull<Control>("Background") is { } bg && bg.GetGlobalRect() is { } bgRect && bgRect.HasArea())
-                ascRect = ascRect.HasArea() ? ascRect.Merge(bgRect) : bgRect;
-            if (ascRect.HasArea()) limitBottom = Math.Min(limitBottom, ascRect.Position.Y - 20f);
-        }
-        return Math.Max(InfoBottomFromEdge, canvas.Y - limitBottom);
-    }
-
-    private static void PlaceInfoPanel(Control screen, Control info, float bottomFromEdge)
+    private static void PlaceInfoPanel(Control screen, Control info)
     {
         // Picking a character slides the panel in; while a slide exists the screen snaps the panel back to its last resting
         // spot first, so a slide under way when the layout runs would carry it back to the desktop spot. Stop and forget it: with
@@ -269,8 +167,8 @@ internal sealed class PortraitMenuLayout
         info.AnchorTop = info.AnchorBottom = 1f;
         info.OffsetLeft = -263f;
         info.OffsetRight = 263f;
-        info.OffsetBottom = -bottomFromEdge;
-        info.OffsetTop = -bottomFromEdge - 434f;
+        info.OffsetBottom = -InfoBottomFromEdge;
+        info.OffsetTop = -InfoBottomFromEdge - 434f;
     }
 
     private static void StopInfoSlide(Control screen)
@@ -279,15 +177,13 @@ internal sealed class PortraitMenuLayout
         SetField(screen, "_infoPanelTween", null);
     }
 
-    /// <summary>Keeps character select buttons, ascension panel, corner buttons, and info panel aligned in portrait.</summary>
-    private void KeepCharacterSelect(Control screen, Vector2 canvas)
+    /// <summary>Puts the info panel back on its portrait spot when the game has returned it to the desktop one.</summary>
+    private void KeepInfoPanel(Control screen)
     {
-        float charTopY = LayoutCharacterButtons(screen, canvas);
-        float bottomFromEdge = ComputeInfoBottomFromEdge(screen, canvas, charTopY);
         if (screen.GetNodeOrNull<Control>("InfoPanel") is not { } info || !_snapshots.ContainsKey(info.GetInstanceId())) return;
         if (GetField(screen, "_infoPanelTween") is Tween tween && tween.IsValid() && tween.IsRunning()) return;
-        if (Math.Abs(info.OffsetLeft + 263f) < 0.5f && Math.Abs(info.OffsetBottom + bottomFromEdge) < 0.5f) return;
-        PlaceInfoPanel(screen, info, bottomFromEdge);
+        if (Math.Abs(info.OffsetLeft + 263f) < 0.5f && Math.Abs(info.OffsetBottom + InfoBottomFromEdge) < 0.5f) return;
+        PlaceInfoPanel(screen, info);
     }
 
     private static object? GetField(object target, string name) =>
@@ -298,18 +194,13 @@ internal sealed class PortraitMenuLayout
 
     private const float InfoBottomFromEdge = 380f;
 
+    // ---- shared -----------------------------------------------------------------------------------------------------------
+
     public void RestoreLandscape()
     {
-        foreach (ulong id in _multiplayerHost)
+        foreach (ulong id in _singleplayer)
             if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen))
-                RestoreMultiplayerHost(screen);
-        foreach ((ulong id, int max) in _descriptionMaxFonts)
-        {
-            if (GodotObject.InstanceFromId(id) is not Control description || !GodotObject.IsInstanceValid(description)) continue;
-            description.Set("MaxFontSize", max);
-            if (description.IsInsideTree()) description.Call("AdjustFontSize");
-        }
-        _descriptionMaxFonts.Clear();
+                RestoreSingleplayer(screen);
         foreach (ulong id in _characterSelect)
             if (GodotObject.InstanceFromId(id) is Control screen && GodotObject.IsInstanceValid(screen))
                 StopInfoSlide(screen);
@@ -321,9 +212,8 @@ internal sealed class PortraitMenuLayout
     public void PruneDead()
     {
         foreach (ulong id in _snapshots.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _snapshots.Remove(id);
-        _multiplayerHost.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
+        _singleplayer.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
         _characterSelect.RemoveWhere(id => !GodotObject.IsInstanceIdValid(id));
-        foreach (ulong id in _descriptionMaxFonts.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) _descriptionMaxFonts.Remove(id);
     }
 
     private PortraitControlSnapshot Capture(Control control)

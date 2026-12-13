@@ -12,8 +12,8 @@ namespace STS2Mobile.GameHost;
 /// (<see cref="DesignWidths"/>), so its virtual canvas is narrow and tall; its parts, which stand side by side on a desktop,
 /// are then placed one under another on that canvas, using the height the desktop layout left empty. Each part keeps its
 /// own size and inner layout. Every edit is captured first (the fit's snapshots and <see cref="RestoreLandscape"/>), so
-/// landscape gets the game's layout back. Each screen with a layout of its own has
-/// a file (<c>PortraitSubmenuLayout.*.cs</c>); edits the snapshots do not hold go through <see cref="SetKept"/>
+/// landscape gets the game's layout back. Run history, the profiles, stats and the card library's sidebar have
+/// one file each (<c>PortraitSubmenuLayout.*.cs</c>); edits the snapshots do not hold go through <see cref="SetKept"/>
 /// (any property, such as a grid's columns or a font size override) and <see cref="MoveKept"/> (a node moved to another
 /// parent), which put the desktop's value and parent back.
 /// </summary>
@@ -24,20 +24,18 @@ internal static partial class PortraitSubmenuLayout
     public const string DailyRunTypeName = Ns + "DailyRun.NDailyRunScreen";
 
     /// <summary>
-    /// The design widths: 900 draws the custom and daily runs at 1.2 (the width fit alone would draw them at 0.78 and 0.82), so their
+    /// The design widths: 900 draws the custom and daily runs at 1.2 (the width fit drew them at 0.78 and 0.82), so their
     /// 24 unit text reads at 10 points. Each screen with a file of its own keeps its width beside its layout. A width under the
     /// canvas's 1080 draws the screen larger (<see cref="PortraitScreenFit"/>'s Enlarged list holds every screen here).
     /// </summary>
     public static readonly Dictionary<string, float> DesignWidths = new(StringComparer.Ordinal)
     {
-        [PortraitMenuLayout.SingleplayerTypeName] = 900f,
         [CustomRunTypeName] = 900f,
         [DailyRunTypeName] = 900f,
         [RunHistoryTypeName] = RunHistoryDesignWidth,
         [ProfileTypeName] = ProfileDesignWidth,
         [StatsTypeName] = StatsDesignWidth,
         [CardLibraryTypeName] = CardLibraryDesignWidth,
-        [CompendiumTypeName] = CompendiumDesignWidth,
         [PatchNotesTypeName] = PatchNotesDesignWidth,
         [BestiaryTypeName] = BestiaryDesignWidth,
     };
@@ -53,6 +51,8 @@ internal static partial class PortraitSubmenuLayout
     private const float CornerButtonsTop = 354f;
     private const float Gap = 16f;
 
+    private static readonly Dictionary<ulong, TextServer.AutowrapMode> OriginalWrap = new();
+
     public static void Apply(Control screen, string typeName, Action<Control> capture)
     {
         float width = screen.Size.X;
@@ -60,14 +60,12 @@ internal static partial class PortraitSubmenuLayout
         if (width < 100f || height < 100f) return;
         switch (typeName)
         {
-            case PortraitMenuLayout.SingleplayerTypeName: LayoutSingleplayer(screen, width, height, capture); break;
             case CustomRunTypeName: LayoutCustomRun(screen, width, height, capture); break;
             case DailyRunTypeName: LayoutDailyRun(screen, width, height, capture); break;
             case RunHistoryTypeName: LayoutRunHistory(screen, width, height, capture); break;
             case ProfileTypeName: LayoutProfile(screen, width, height, capture); break;
             case StatsTypeName: LayoutStats(screen, width, height, capture); break;
-            case CardLibraryTypeName: LayoutCardLibrary(screen, height, capture); break;
-            case CompendiumTypeName: LayoutCompendium(screen, width, height, capture); break;
+            case CardLibraryTypeName: LayoutCardLibrary(screen, width, height, capture); break;
             case PatchNotesTypeName: LayoutPatchNotes(screen, width, height, capture); break;
             case BestiaryTypeName: LayoutBestiary(screen, width, height, capture); break;
             case TimelineTypeName: LayoutTimeline(screen, width, capture); break;
@@ -95,16 +93,10 @@ internal static partial class PortraitSubmenuLayout
             Place(remote, (w - 625f) / 2f, y, 625f, 265f, capture);
             y += 265f + Gap;
         }
-        if (screen.GetNodeOrNull<Control>("LeftContainer/HBoxContainer") is { } modeAndSeed)
-        {
-            float rowLeft = (w - 700f) / 2f;
-            Place(modeAndSeed, rowLeft, y, 700f, 64f, capture);
-            Place(screen.GetNodeOrNull<Control>("LeftContainer/GameModeDropdown"), rowLeft + 10f, y + 1f, 320f, 64f, capture);
-        }
-        else
-        {
-            Place(screen.GetNodeOrNull<Control>("LeftContainer/SeedContainer"), (w - 438f) / 2f, y, 438f, 64f, capture);
-        }
+        // The mode dropdown stands over the row's first slot, 10 units in.
+        float rowLeft = (w - 700f) / 2f;
+        Place(screen.GetNodeOrNull<Control>("LeftContainer/HBoxContainer"), rowLeft, y, 700f, 64f, capture);
+        Place(screen.GetNodeOrNull<Control>("LeftContainer/GameModeDropdown"), rowLeft + 10f, y + 1f, 320f, 64f, capture);
         y += 64f + Gap;
         if (screen.GetNodeOrNull<Control>("LeftContainer/AscensionPanel") is { Visible: true } ascension)
         {
@@ -118,14 +110,15 @@ internal static partial class PortraitSubmenuLayout
         Place(screen.GetNodeOrNull<Control>("RightContainer/HBoxContainer"), 24f, y, w - 48f, 51f, capture);
         y += 55f;
         // The list's scrollbar stands at its right edge: 48 units, kept inside the screen.
-        float contentBottom = PlaceRunDisclaimer(screen, w, h, capture);
-        Place(screen.GetNodeOrNull<Control>("RightContainer/ModifiersList"), 16f, y, w - 64f, Math.Max(1f, contentBottom - y), capture);
+        Place(screen.GetNodeOrNull<Control>("RightContainer/ModifiersList"), 16f, y, w - 64f, Math.Max(200f, h - CornerButtonsTop - Gap - y), capture);
 
         Place(screen.GetNodeOrNull<Control>("ReadyAndWaitingPanel"), (w - 736f) / 2f, h * 0.4f, 736f, 122f, capture);
+        PlaceDisclaimer(screen, w, h, capture);
     }
 
     /// <summary>
-    /// The daily challenge and its modifiers sit above the leaderboard and navigation.
+    /// The daily run: the challenge (title, date, character, modifiers; the desktop's left half) above the leaderboard (its
+    /// right half), which keeps its own size, centred.
     /// </summary>
     private static void LayoutDailyRun(Control screen, float w, float h, Action<Control> capture)
     {
@@ -145,32 +138,17 @@ internal static partial class PortraitSubmenuLayout
             y += centerHeight + Gap;
         }
         float modifiersLeft = (w - 576f) / 2f;
-        if (screen.GetNodeOrNull<Label>("ChallengeContainer/ModifiersLabel") is { } heading)
-        {
-            float headingHeight = Math.Max(40f, heading.GetCombinedMinimumSize().Y);
-            Place(heading, modifiersLeft - 19f, y, 300f, headingHeight, capture);
-            y += headingHeight + Gap;
-        }
-        if (screen.GetNodeOrNull<VBoxContainer>("ChallengeContainer/ModifiersContainer") is { } modifiers)
-        {
-            capture(modifiers);
-            modifiers.GrowVertical = Control.GrowDirection.End;
-            float listHeight = Math.Max(216f, modifiers.GetCombinedMinimumSize().Y);
-            Place(modifiers, modifiersLeft, y, 576f, listHeight, capture);
-            y += listHeight + Gap;
-        }
+        Place(screen.GetNodeOrNull<Control>("ChallengeContainer/ModifiersLabel"), modifiersLeft - 19f, y, 300f, 40f, capture);
+        y += 48f;
+        Place(screen.GetNodeOrNull<Control>("ChallengeContainer/ModifiersContainer"), modifiersLeft, y, 576f, 216f, capture);
+        y += 216f + Gap;
 
-        float contentBottom = PlaceRunDisclaimer(screen, w, h, capture);
-        if (screen.GetNodeOrNull<Control>("Leaderboards") is { } board)
-        {
-            const float boardHeight = 953f;
-            float scale = Math.Clamp((contentBottom - y) / boardHeight, 0.01f, 1f);
-            Place(board, w * (1f - scale) / 2f, y, w, boardHeight, capture);
-            board.PivotOffset = Vector2.Zero;
-            board.Scale = Vector2.One * scale;
-        }
+        // The leaderboard is laid out on the desktop's right half (960 wide). Here it is the screen's width: its panel (224
+        // to 736) stays near the middle and its title inside the edges.
+        Place(screen.GetNodeOrNull<Control>("Leaderboards"), 0f, y, w, 953f, capture);
         Place(screen.GetNodeOrNull<Control>("ScoreWarning"), w - 110f, y + 50f, 94f, 79f, capture);
         Place(screen.GetNodeOrNull<Control>("ReadyAndWaitingPanel"), (w - 736f) / 2f, y + 400f, 736f, 122f, capture);
+        PlaceDisclaimer(screen, w, h, capture);
     }
 
     /// <summary>
@@ -194,18 +172,6 @@ internal static partial class PortraitSubmenuLayout
             var show = new Vector2(-backOffset.X, screen.Size.Y - backOffset.Y);
             SetPlaces(unready, show, new Vector2(Math.Min(show.X - 180f, -unready.Size.X - 20f), show.Y));
         }
-    }
-
-    /// <summary>
-    /// The back button's top in the screen's virtual units: the game places it at <c>_showPos</c> on the
-    /// canvas regardless of the screen's scale; returns <paramref name="fallback"/> if it cannot be read.
-    /// </summary>
-    private static float BackButtonTop(Control screen, float fallback)
-    {
-        if (screen.GetNodeOrNull<Control>("BackButton") is not { } back || Get<Vector2>(back, "_showPos") is not Vector2 show) return fallback;
-        float scale = screen.GetGlobalTransformWithCanvas().Scale.Y;
-        if (scale <= 0f) return fallback;
-        return (show.Y - screen.GetGlobalTransformWithCanvas().Origin.Y) / scale;
     }
 
     /// <summary>
@@ -241,21 +207,14 @@ internal static partial class PortraitSubmenuLayout
         return null;
     }
 
-    private static float PlaceRunDisclaimer(Control screen, float w, float h, Action<Control> capture)
+    /// <summary>The line under a custom or daily run, word wrapped across the narrow screen, under the corner buttons.</summary>
+    private static void PlaceDisclaimer(Control screen, float w, float h, Action<Control> capture)
     {
-        float confirmTop = screen.GetNodeOrNull<Control>("ConfirmButton") is { } confirm &&
-            Get<Vector2>(confirm, "_posOffset") is Vector2 offset ? h - offset.Y : h - CornerButtonsTop;
-        float bottom = Math.Min(confirmTop, BackButtonTop(screen, h - CornerButtonsTop)) - 32f;
-        if (screen.GetNodeOrNull<Label>("Disclaimer") is not { Visible: true } warning) return bottom;
-        SetKept(warning, "autowrap_mode", (int)TextServer.AutowrapMode.WordSmart);
-        SetKept(warning, "AutoSizeEnabled", false);
-        SetKept(warning, "theme_override_font_sizes/font_size", 28);
-        float width = w - 64f;
-        if (Math.Abs(warning.Size.X - width) > 0.5f) Place(warning, 32f, 0f, width, 1f, capture);
-        float height = warning.GetMinimumSize().Y + 4f;
-        float top = bottom - height;
-        Place(warning, 32f, top, width, height, capture);
-        return top - Gap;
+        if (screen.GetNodeOrNull<Label>("Disclaimer") is not { } disclaimer) return;
+        ulong id = disclaimer.GetInstanceId();
+        if (!OriginalWrap.ContainsKey(id)) OriginalWrap[id] = disclaimer.AutowrapMode;
+        if (disclaimer.AutowrapMode != TextServer.AutowrapMode.WordSmart) disclaimer.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        Place(disclaimer, 24f, h - 120f, w - 48f, 110f, capture);
     }
 
     /// <summary>A desktop half spread over the whole virtual canvas, so its children are placed in canvas units.</summary>
@@ -326,20 +285,24 @@ internal static partial class PortraitSubmenuLayout
         ulong id = child.GetInstanceId();
         if (!OriginalParents.Exists(entry => entry.Child == id))
             OriginalParents.Add((id, from.GetInstanceId(), child.GetIndex()));
-        child.Reparent(parent, keepGlobalTransform: false);
+        from.RemoveChild(child);
+        parent.AddChild(child);
         if (index >= 0) parent.MoveChild(child, Math.Min(index, parent.GetChildCount() - 1));
     }
 
     public static void RestoreLandscape()
     {
+        foreach ((ulong id, TextServer.AutowrapMode mode) in OriginalWrap)
+            if (GodotObject.InstanceFromId(id) is Label label && GodotObject.IsInstanceValid(label)) label.AutowrapMode = mode;
+        OriginalWrap.Clear();
         // Parents first, in reverse, so every child lands at its own index again.
         for (int i = OriginalParents.Count - 1; i >= 0; i--)
         {
             (ulong childId, ulong parentId, int index) = OriginalParents[i];
             if (GodotObject.InstanceFromId(childId) is not Node child || !GodotObject.IsInstanceValid(child)) continue;
             if (GodotObject.InstanceFromId(parentId) is not Node parent || !GodotObject.IsInstanceValid(parent)) continue;
-            if (child.GetParent() == null) parent.AddChild(child);
-            else if (child.GetParent() != parent) child.Reparent(parent, keepGlobalTransform: false);
+            child.GetParent()?.RemoveChild(child);
+            parent.AddChild(child);
             parent.MoveChild(child, Math.Min(index, parent.GetChildCount() - 1));
         }
         OriginalParents.Clear();
@@ -362,5 +325,6 @@ internal static partial class PortraitSubmenuLayout
     {
         foreach (var key in OriginalProperties.Keys.Where(k => !GodotObject.IsInstanceIdValid(k.Id)).ToList()) OriginalProperties.Remove(key);
         OriginalParents.RemoveAll(entry => !GodotObject.IsInstanceIdValid(entry.Child));
+        foreach (ulong id in OriginalWrap.Keys.Where(k => !GodotObject.IsInstanceIdValid(k)).ToList()) OriginalWrap.Remove(id);
     }
 }

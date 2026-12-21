@@ -132,8 +132,12 @@ cache), offers **Clear shader cache** (effects are prepared again at the next st
 automatic backups made before Cloud Get, Cloud Send, branch switches, Unlock all, restores, and imports),
 **Share game log**, and **Unlock all** (the game's own `unlock all` command, applied when the game starts
 next, after a backup of your saves); and **About** shows the app's version, what it sends where, and the
-components it holds. None of them touch your saves without asking. After Unlock all, do not press Send under
+components it holds, and a link to this fork’s releases. None of them touch your saves without asking. After Unlock all, do not press Send under
 Cloud saves if you want to keep the progress you have on a computer.
+
+When both Standard and Modded saves are available, **Send** lets you choose which set to upload.
+Both sets use the same slots on Steam. **Get** updates both sets on the device, even when the Standard
+saves already match Steam. Check the comparison before confirming.
 
 ## Playing in portrait
 

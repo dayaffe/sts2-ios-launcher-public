@@ -41,7 +41,7 @@ NATIVE_UNITS = {
     "orientation_guard.mm": ("B55555555555555555555555", "B66666666666666666666666", "sourcecode.cpp.objcpp"),
     "power_state.mm": ("B77777777777777777777777", "B88888888888888888888888", "sourcecode.cpp.objcpp"),
     "scene_lifecycle.mm": ("B99999999999999999999999", "BAAAAAAAAAAAAAAAAAAAAAAA", "sourcecode.cpp.objcpp"),
-    "steam_profile.mm": ("C1D2E3F40000000000000001", "C1D2E3F40000000000000002", "sourcecode.cpp.objcpp"),
+    "link_prompts.mm": ("C1D2E3F40000000000000001", "C1D2E3F40000000000000002", "sourcecode.cpp.objcpp"),
     "mod_import.mm": ("BBBBBBBBBBBBBBBBBBBBBBBB", "BCCCCCCCCCCCCCCCCCCCCCCC", "sourcecode.cpp.objcpp"),
     "game_files.mm": ("BDDDDDDDDDDDDDDDDDDDDDDD", "BEEEEEEEEEEEEEEEEEEEEEEE", "sourcecode.cpp.objcpp"),
     "setup_overlay.mm": ("BFFFFFFFFFFFFFFFFFFFFFFF", "C00000000000000000000000", "sourcecode.cpp.objcpp"),
@@ -54,8 +54,7 @@ NATIVE_UNITS = {
     "bridge_background.mm": ("CDDDDDDDDDDDDDDDDDDDDDDD", "CEEEEEEEEEEEEEEEEEEEEEEE", "sourcecode.cpp.objcpp"),
 }
 PHASE_FILES = {"Sources": NATIVE_UNITS}
-# iOS 27 stops an app built with its SDK during launch unless it uses the scene life cycle. The class
-# is defined in native/scene_lifecycle.mm and moves the engine's window onto the scene.
+# The iOS 27 SDK requires the scene life cycle implemented in native/scene_lifecycle.mm.
 SCENE_DELEGATE_CLASS = "STS2SceneDelegate"
 # iOS keeps a backgrounded app running only while it plays audio, and only with this mode. native/bridge_background.mm
 # plays silence while a Steam bridge session is open, so switching apps does not end a multiplayer game.
@@ -109,7 +108,7 @@ def add_build_file(text: str, name: str, phase: str) -> str:
     return text
 
 
-def use_app_store_launch_packaging(text: str, properties: dict) -> str:
+def use_plain_launch_screen_and_opaque_icon(text: str, properties: dict) -> str:
     """A plain launch screen, and an asset-catalog icon without transparency (Apple refuses an icon with an alpha channel)."""
     text, launch_count = re.subn(
         r"^\s+[A-F0-9]+ /\* Launch Screen\.storyboard in Resources \*/,\n", "", text, flags=re.MULTILINE
@@ -358,7 +357,7 @@ def prepare() -> None:
         raise ValueError("Sentry dependency in generated full-game project")
     properties["godot_cmdline"] = startup_arguments()
     properties["LSSupportsGameMode"] = True
-    text = use_app_store_launch_packaging(text, properties)
+    text = use_plain_launch_screen_and_opaque_icon(text, properties)
     fill_purpose_strings(properties)
     adopt_scene_lifecycle(properties)
     accept_zip_documents(properties)
